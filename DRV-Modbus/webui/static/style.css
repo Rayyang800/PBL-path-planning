@@ -104,7 +104,7 @@ kbd { display: inline-block; min-width: 1.6em; padding: 0 6px; border: 1px solid
 .row.tight { margin-top: 0; }
 details > summary { cursor: pointer; }
 details > summary .muted { margin-left: 10px; }
-.works { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.works { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .work { border: 1px solid var(--border); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .work-art svg { display: block; width: 100%; max-height: 130px; }
 .work-name { font-weight: 700; font-size: 15px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
