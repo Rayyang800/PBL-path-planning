@@ -147,6 +147,9 @@ def main():
                     help="底面模式:筆尖中心離罐壁 mm (不能比分身算的最小值小;預設 = 最小值)")
     ap.add_argument("--pen-len", type=float, default=None,
                     help="尺量筆長:法蘭面到筆尖 mm (筆垂直時)。傾斜描繪一定要給:11-25 實機分身推算短了約 40 mm,筆跡往內偏 11 mm")
+    ap.add_argument("--touch-points", type=int, default=None,
+                    help="傾斜時沿圓人工碰幾個點 (擬合高度 z0 + a cos + b sin,補筆尖側向誤差造成的一邊高一邊低);"
+                         "預設 bottom 4、其他 1")
     ap.add_argument("--air-lift", type=float, default=None,
                     help="空走一圈時筆尖比描繪高幾 mm (預設 20)。拿掉罐頭、設 3 可以看筆尖和紙的距離是否整圈一樣")
     ap.add_argument("--smooth", action="store_true", help="連續運動 (控制器要先裝 loader,見 smooth_motion.py)")
@@ -432,19 +435,22 @@ def main():
             arm.move(x0, y0, z_start)
             print(f"\n=== 已在起點上方 {args.approach:g} mm (z = {z_start:.2f});每步 0.5 mm 往下 (Enter),"
                   f"筆尖剛好碰到{'紙' if args.target == 'bottom' else '捲邊'}就按 c (最低到 z {z_floor:.2f}) ===")
-            genuine = False
-            while True:
-                x, y, z_c = probe_with_nudge(arm, x0, y0, z_start, 0.5, z_floor, z_hi, allow=allow)
-                if z_c < z_start - 0.05:
-                    genuine = True
-                    break
-                if ask("  還沒往下就按 c:筆可能已經壓著。確定剛好碰到?(y / Enter = 往上 3 mm 再找) ").strip().lower() == "y":
-                    break
-                z_start = z_c + 3.0
-                if z_start > z_hi:
-                    raise Quit("起點已抬到移動高度,請檢查高度")
-                arm.move(x, y, z_start)
-                x0, y0 = x, y
+
+            def touch(x0, y0, z_start, z_floor, z_hi):
+                """人工下降到剛好碰到。回傳 (x, y, z, 是否真的往下找過)。"""
+                while True:
+                    x, y, z_c = probe_with_nudge(arm, x0, y0, z_start, 0.5, z_floor, z_hi, allow=allow)
+                    if z_c < z_start - 0.05:
+                        return x, y, z_c, True
+                    if ask("  還沒往下就按 c:筆可能已經壓著。確定剛好碰到?(y / Enter = 往上 3 mm 再找) ").strip().lower() == "y":
+                        return x, y, z_c, False
+                    z_start = z_c + 3.0
+                    if z_start > z_hi:
+                        raise Quit("已抬到移動高度,請檢查高度")
+                    arm.move(x, y, z_start)
+                    x0, y0 = x, y
+
+            x, y, z_c, genuine = touch(x0, y0, z_start, z_floor, z_hi)
             shift = np.array([x - path_robot[0][0], y - path_robot[0][1]])
             dz = z_c - zr0
             log.event("contact", robot_xy=[x, y], z=z_c, z_est=zr0, dz=dz, shift=shift.tolist())
@@ -458,15 +464,91 @@ def main():
                                                                   "object": "circle_rim"},
                                             source_run=log.path, notes="circle_trace 人工確認接觸")
                     print(f"  這次增益 {g_obs:.3f} (已記錄)")
+            # ---------- 傾斜:沿圓多碰幾點 ----------
+            # 筆尖在法蘭座標的側向位置 (手眼推的,各次差到 10 mm) 錯 1 mm,傾斜 15 度時整圈高度就差 ±0.3 mm、
+            # 一圈一個起伏 (12-02 實機:先往上離開紙、再下來回到起點)。紙面不平也是一圈一個起伏。
+            # 所以人工碰 N 點,擬合 dz(角度) = z0 + a cos + b sin,每點用自己的高度。
+            dz_pts, n_touch = np.full(len(path_robot), dz), (args.touch_points or (4 if args.target == "bottom" else 1))
+            redescend = False
+            if tilted and genuine and n_touch > 1:
+                n_p = len(path_robot)
+                th = np.arctan2(path3[:, 1] - rim["center"][1], path3[:, 0] - rim["center"][0])
+                ks = sorted({int(round(j * (n_p - 1) / n_touch)) for j in range(1, n_touch)} - {0})
+
+                def at(k, h):
+                    return [float(path_robot[k][0] + shift[0]), float(path_robot[k][1] + shift[1]),
+                            float(path_robot[k][2] + dz + h)] + list(oris[k])
+                air_t = [at(k, lift) for k in range(n_p)]
+                route, prev = [at(0, 0.0), air_t[0]], 0
+                for k in ks:
+                    route += air_t[prev + 1:k + 1] + [at(k, -3.0), air_t[k]]
+                    prev = k
+                route += air_t[prev + 1:] + [tp.raised(air_t[-1]), up, at(0, args.approach)]
+                chk = tp.check_moves(route, tp.q_start)
+                if not chk["ok"]:
+                    print(f"  多點接觸的路線沒通過分身檢查 ({chk['reason']}),只用起點一點的高度")
+                    log.event("touch_points", ok=False, reason=chk["reason"])
+                else:
+                    obs = [(0, z_c - zr0)]
+                    ask(f"\n接下來沿圓再碰 {len(ks)} 點 (第 {', '.join(map(str, ks))} 點),每點和剛才一樣:Enter 往下、"
+                        f"剛好點出顏色按 c。點之間會抬到 {lift:g} mm 高、沿圓空走過去。按 Enter 開始 ")
+                    arm.move(*air_t[0][:3], ori=air_t[0][3:])
+                    prev = 0
+                    for k in ks:
+                        follow(air_t[prev:k + 1], f"移到第 {k} 點")
+                        arm.ori = list(oris[k])
+                        a_k = at(k, args.approach)
+                        arm.move(*a_k[:3], ori=a_k[3:])
+                        print(f"\n=== 第 {k} 點 (圓上 {np.degrees(th[k] - th[0]) % 360:.0f} 度):估計接觸 z "
+                              f"{path_robot[k][2] + dz:.2f},最低到 z {path_robot[k][2] + dz - 3.0:.2f} ===")
+                        xk, yk, zk, real = touch(a_k[0], a_k[1], a_k[2], path_robot[k][2] + dz - 3.0, air_t[k][2])
+                        arm.move(xk, yk, air_t[k][2])
+                        if abs(xk - a_k[0]) > 0.05 or abs(yk - a_k[1]) > 0.05:
+                            arm.move(*air_t[k][:3])
+                        if real:
+                            obs.append((k, zk - path_robot[k][2]))
+                        else:
+                            print("  這點沒有往下找,不採用")
+                        log.event("contact", point=k, robot_xy=[xk, yk], z=zk, z_est=float(path_robot[k][2] + dz),
+                                  genuine=real)
+                        prev = k
+                    follow(air_t[prev:], "回起點")
+                    for p_ in (tp.raised(air_t[-1]), up):
+                        arm.move(*p_[:3], ori=p_[3:])
+                    arm.ori = list(oris[0])
+                    redescend = True
+                    if len(obs) >= 3:
+                        kk = np.array([o[0] for o in obs])
+                        M = np.c_[np.ones(len(kk)), np.cos(th[kk]), np.sin(th[kk])]
+                        dzo = np.array([o[1] for o in obs])
+                        coef = np.linalg.lstsq(M, dzo, rcond=None)[0]
+                        resid = dzo - M @ coef
+                        dz_pts = np.c_[np.ones(n_p), np.cos(th), np.sin(th)] @ coef
+                        dz_pts = np.clip(dz_pts, dzo.min() - 0.5, dzo.max() + 0.5)
+                        amp = float(np.hypot(coef[1], coef[2]))
+                        print(f"  {len(obs)} 點接觸 (和估計差):" + "、".join(f"第{k_}點 {d_:+.2f}" for k_, d_ in obs) + " mm")
+                        print(f"  擬合:整圈高低差 ±{amp:.2f} mm (相當於筆尖側向偏約 {amp / np.sin(np.radians(args.tilt_deg)):.0f} mm)"
+                              + (f",殘差 {np.sqrt(np.mean(resid ** 2)):.2f} mm" if len(obs) > 3 else ""))
+                        log.event("touch_fit", obs=obs, coef=coef.tolist(), amp_mm=amp,
+                                  resid_mm=resid.tolist(), dz_pts=dz_pts.tolist())
+                    else:
+                        print("  有效接觸點不到 3 點,只用起點一點的高度")
             path_draw = path_robot.copy()
             path_draw[:, :2] += shift
-            path_draw[:, 2] = np.maximum(path_robot[:, 2] + dz - args.press, path_robot[:, 2] - (zr0 - z_floor))
+            if tilted and np.ptp(dz_pts) > 0:
+                path_draw[:, 2] = path_robot[:, 2] + dz_pts - args.press
+            else:
+                path_draw[:, 2] = np.maximum(path_robot[:, 2] + dz - args.press, path_robot[:, 2] - (zr0 - z_floor))
             draw6 = [list(map(float, p)) + list(o) for p, o in zip(path_draw, oris)]
             if tilted:
                 try:
                     tp.verify(draw6, air_lift=args.air_lift)    # 微調 + 接觸高度之後再檢查一次
                 except tilt_plan.PlanError as e:
                     raise Quit(f"微調後的路徑沒通過檢查:{e}")
+            if redescend:                                   # 多點接觸後在起點上方:垂直下降到起點
+                d0 = draw6[0]
+                arm.move(d0[0], d0[1], d0[2] + args.approach, ori=d0[3:])
+                arm.move(*d0[:3], ori=d0[3:])
             # ---------- 描繪 ----------
             t0 = time.time()
             done = follow(draw6, "描繪")
