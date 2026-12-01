@@ -68,8 +68,10 @@ class Twin:
         w = np.array([1e-3] * 3 + [1.0] * 3)
         for _ in range(iters):
             p, R, J = self.fk(q, jac=True)
-            e = np.r_[np.asarray(T) - p, 0.5 * np.sum(np.cross(R.T, np.asarray(Rm).T), axis=0)]
-            if np.max(np.abs(e[:3])) < 0.02 and np.max(np.abs(e[3:])) < 2e-4:
+            # 12-02:用真實旋轉向量 (外積殘差在差 180 度時會變 0,誤判成收斂)
+            rot_error = Rotation.from_matrix(np.asarray(Rm) @ R.T).as_rotvec()
+            e = np.r_[np.asarray(T) - p, rot_error]
+            if np.max(np.abs(e[:3])) < 0.02 and np.linalg.norm(rot_error) < 2e-4:
                 return q, True
             Jw, ew = J * w[:, None], e * w
             dq = Jw.T @ np.linalg.solve(Jw @ Jw.T + 1e-5 * np.eye(6), ew)
