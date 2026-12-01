@@ -17,13 +17,14 @@
 --   0x100B  DEC 模式疊合 % (1~100，100 = 前段減速和下段加速完全重疊)
 --   0x100C  模板點編號 (0 = 用 P1)：新點複製它的 UF/TF/手臂姿態 (Elbow/Shoulder/Flip)
 --   0x100D  暫存點起始編號 (0 = 500)：第 i 點寫到 (起始 + i)，這段點位表會被覆蓋
+--   0x1000 = 5 自我測試也會 [本專案修改] 試用模板點 (複製到暫存點 + 讀回)，模板點不存在就回 9
 --   0x1010  自我測試回傳：第 1 點 X/Y/Z、目前位置 X/Y/Z (各 2 word，0.001 mm)
 --   0x1020  起每點 16 word：X Y Z RX RY RZ (各 2 word，0.001 mm / 0.001 度)、
 --           速度 (0.1 %)、種類 (0 = MovL、1 = MovP)、疊合 (0 = 到位才走；DISTANT 時 = 0.1 mm)、保留 (共 16 word)
 --   0x1EFF  訊息長度；0x1F00 起 訊息文字 (錯誤原因)
 -- ============================================================
 
-local VER = 2
+local VER = 3
 local BASE = 0x1000
 local PTS = 0x1020
 local REC = 16
@@ -149,6 +150,13 @@ local function selfTest()
     writeDW(0x1016, RobotX())
     writeDW(0x1018, RobotY())
     writeDW(0x101A, RobotZ())
+    -- [本專案修改] 不動手臂先確認模板點能用:複製到第一個暫存點、寫入目前位置、讀回比對
+    local tmpl = u16(ReadModbus(BASE + 12, "W"))
+    local slot0 = u16(ReadModbus(BASE + 13, "W"))
+    if tmpl == 0 then tmpl = 1 end
+    if slot0 == 0 then slot0 = 500 end
+    STAGE = "template P" .. tmpl
+    setSlot(slot0 + 1, tmpl, p)
 end
 
 local function traceback(e)

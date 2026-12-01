@@ -150,6 +150,8 @@ def main():
     ap.add_argument("--air-lift", type=float, default=None,
                     help="空走一圈時筆尖比描繪高幾 mm (預設 20)。拿掉罐頭、設 3 可以看筆尖和紙的距離是否整圈一樣")
     ap.add_argument("--smooth", action="store_true", help="連續運動 (控制器要先裝 loader,見 smooth_motion.py)")
+    ap.add_argument("--smooth-speed", type=float, default=5.0,
+                    help="連續運動的速度 %% (RL 的 SPD)。還沒和逐點的速度 %% 對照過,先用低速 (預設 5)")
     ap.add_argument("--tilt-in", action="store_true", help="改成往圓心內傾斜 (筆身往內倒)")
     ap.add_argument("--start-deg", type=float, default=None, help="起點角度 (紙面座標;預設 = 離 home 最近的方向)")
     ap.add_argument("--cw", action="store_true", help="順時針 (預設逆時針)")
@@ -267,7 +269,7 @@ def main():
                 for v in views:
                     arm.move(*v["tcp"], ori=home[3:])
                     s_, mmv = scan3d.capture(cam, info, args.n_depth)
-                    tcp_now = request.Get_TCP_Pose(c)
+                    tcp_now = request.Get_TCP_Pose(c) or (list(v["tcp"]) + list(home[3:]))   # 讀不到 = 用剛到位的指令位置
                     d_tcp = np.array(tcp_now[:3]) - np.array(tcp[:3])
                     dpen = np.linalg.solve(A, d_tcp[:2])
                     pred_C = hp["C"] + np.array([dpen[0], dpen[1], -d_tcp[2]])
@@ -373,7 +375,7 @@ def main():
                 while k < len(points):
                     if sm:
                         refresh(c)
-                        why, n = sm.run(points[k:], min(args.speed, smooth_motion.MAX_SPEED), poll=arm._poll)
+                        why, n = sm.run(points[k:], min(args.smooth_speed, smooth_motion.MAX_SPEED), poll=arm._poll)
                         if why == "ctrl_c":
                             raise Paused("ctrl_c")
                         k = len(points) if why == "done" else k + n

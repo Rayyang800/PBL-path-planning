@@ -64,6 +64,8 @@
           <div class="work-art" data-icon="C"></div>
           <div class="work-name">C 罐頭頂面</div>
           <div class="muted small">沿捲邊一圈,筆垂直</div>
+          <label class="smooth-switch" title="控制器 RL 用 MovL + PASS 一次走完整圈;控制器沒設定好時自動改回逐點">
+            <input type="checkbox" id="smooth-toggle"> 連續運動 (不停頓,試驗中)</label>
           <div class="work-btns">
             <button class="btn" data-launch="circle_trace" data-mode="dry">預覽</button>
             <button class="btn primary" data-launch="circle_trace" data-mode="go">開始</button>
@@ -222,6 +224,8 @@
 
     <div class="card">
       <div class="card-head"><h2>除錯</h2></div>
+      <div class="task-row"><div><b>連續運動:檢查控制器</b><div class="muted small">手臂不動;看控制器模式 (T2 或 Auto)、RL 狀態。第一次用之前先按</div></div>
+        <div class="row"><button class="btn" data-launch="smooth_diag" data-mode="dry">檢查</button></div></div>
       <div class="task-row"><div><b>其他工具</b></div>
         <div class="row"><button class="btn" data-launch="gripper_ctl" data-mode="dry">鍵盤控制夾爪</button>
           <button class="btn" data-launch="warp_sort" data-mode="dry">筆蓋分類 dry-run</button></div></div>

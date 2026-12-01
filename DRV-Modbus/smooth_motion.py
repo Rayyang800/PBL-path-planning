@@ -10,7 +10,7 @@
   3. 手臂停妥、RL 關掉以前不送任何 GO 指令 (RL 執行時控制器不接受 GO);確認不了就丟 SmoothStuck。
   4. 寫進點位表的點連姿態一起讀回比對 (原版只比 XYZ)。
 
-控制器要先做一次 (本專案的程式不會自動做):裝 loader.lua 到 RL ID 900、教模板點 P1、切 Auto。
+控制器要先做一次 (本專案的程式不會自動做):裝 loader.lua 到 RL ID 900、教模板點 P1、T2 (按住三段開關) 或 Auto。
 會被覆蓋:點位表 slot0+1 起 (預設 501 起,每個路徑點一格)、Device Buffer 0x1000~0x1FFF。
 注意:loader 會執行任何從 Modbus 送進去的 Lua,只在實驗室內網用。
 
@@ -30,7 +30,7 @@ REG_RL_STATUS, REG_RL_ID, REG_RL_MODE = 0x0213, 0x0220, 0x0228
 BUF, PTS, MSG = 0x1000, 0x1020, 0x1F00
 REC = 16
 MAX_PTS = (MSG - 1 - PTS) // REC
-VER, LOADER_READY = 2, 1001
+VER, LOADER_READY = 3, 1001
 ST_RUN, ST_DONE, ST_TEST_DONE, ST_ERR = 2, 3, 6, 9
 MAX_SPEED = 15
 
@@ -145,8 +145,8 @@ class Smooth:
 
     def start(self):
         d = self.diag()
-        if d["mode"] != 3:
-            raise SmoothUnavailable("控制器不在 Auto 模式")
+        if d["mode"] not in (2, 3):                   # T2 (按住三段開關) 或 Auto;T1 限速 250 mm/s 不試
+            raise SmoothUnavailable("控制器要在 T2 或 Auto 模式 (目前 %s)" % {0: "非有線", 1: "T1"}.get(d["mode"], d["mode"]))
         if d["rl_status"] != 0 and d["rl_id"] != self.rl_id:
             raise SmoothUnavailable(f"控制器上有別的 RL 程式 (ID {d['rl_id']}) 在執行,不去動它")
         if d["rl_status"] == 1:
@@ -210,7 +210,13 @@ class Smooth:
                 self.start()
                 p = self.pose()
                 self._write_points([p], 1)
-                self._cmd(5, ST_TEST_DONE)
+                try:
+                    self._cmd(5, ST_TEST_DONE)
+                except SmoothUnavailable as e:
+                    if "template" in str(e):
+                        raise SmoothUnavailable(f"控制器上的模板點 P{self.template or 1} 不能用 (沒有教過?)。"
+                                                f"請在教導器以 UF0/TF0、平常垂直描繪姿態教一個點存成 P{self.template or 1}。({e})")
+                    raise
                 r = self.read(0x1010, 12)
                 seen = [_from_dw(r[i], r[i + 1]) for i in range(6, 12, 2)]
                 if max(abs(a - b) for a, b in zip(seen, p[:3])) > 1.0:

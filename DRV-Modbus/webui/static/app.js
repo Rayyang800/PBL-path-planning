@@ -135,6 +135,7 @@ const TASK_KEYS = {
     keys: [["Enter", "往下 0.5"], ["u", "往上"], ["x 2", "微調 (套用整圈)"], ["c", "記下高度開始畫"], ...COMMON_KEYS] },
   circle_bottom: { hint: "Enter 掃描 → 自動算筆尖、檢查碰撞 → Enter 傾斜並空走一圈 → 沒問題按 Enter 下降 → 筆尖碰到紙按 c → 繞底面畫一圈",
     keys: [["Enter", "確認 / 往下"], ["u", "往上"], ["c", "碰到紙,開始畫"], ...COMMON_KEYS] },
+  smooth_diag: { hint: "唯讀,不動手臂;結束後按任意鍵關閉視窗", keys: [] },
   pen_tip_twin: { hint: "不動手臂;用手眼 + 筆尖校正 + home 照片算筆尖 3D 位置。「計算」只顯示,「存檔」只是留紀錄,底面描繪會自己即時算", keys: [] },
   ridge_check: { hint: "不動手臂;分析最新一次脊線描繪的筆跡偏差,結果在執行紀錄 (trace_check)", keys: [] },
   ridge_trace: { hint: "Enter → 快速掃描 (正上方,不傾斜) → 找脊線 → Enter 移到起點上方 → 每步 0.5 mm 往下,筆尖剛好碰到脊線按 c → 自動沿脊線畫 → 回正上方拍照量偏差",
@@ -253,6 +254,7 @@ const FIELDS = [
   ["circle.press", "多壓 (mm)", "number"], ["circle.step_mm", "圓周每幾 mm 一點", "number"],
   ["circle.cw", "順時針", "checkbox"],
   ["circle.smooth", "連續運動 (控制器要先裝 loader;不能用時自動改逐點)", "checkbox"],
+  ["circle.smooth_speed", "連續運動速度 % (先用 5,確認實際速度再調)", "number"],
   ["circle.tilt_deg", "頂面:筆往外傾斜 (度,0 = 垂直,最多 20)", "number"],
   ["circle.bottom_tilt", "底面:筆往外傾斜 (度,10~20)", "number"],
   ["circle.bottom_offset", "底面:離罐壁 (mm,0 = 自動算最小值)", "number"],
@@ -303,6 +305,7 @@ async function loadConfig() {
   const j = await api("/api/config");
   CFG = j.config; WORKPIECES = j.workpieces; TASKS = j.tasks;
   buildForm();
+  $("#smooth-toggle").checked = !!(CFG.circle || {}).smooth;
 }
 $("#btn-save-cfg").onclick = async () => {
   const f = readForm();
@@ -339,6 +342,16 @@ async function launchTask(task, mode) {
   catch (e) { toast("啟動失敗:" + e.message, 4000); }
 }
 $$("[data-launch]").forEach(b => b.onclick = () => launchTask(b.dataset.launch, b.dataset.mode));
+
+// ---------------- 連續運動開關 (C 罐頭頂面) ----------------
+$("#smooth-toggle").onchange = async e => {
+  const on = e.target.checked, f = $('#cfg-form [name="circle.smooth"]');
+  if (f) f.checked = on;
+  try {
+    const j = await api("/api/config", readForm()); CFG = j.config;
+    toast(on ? "C 罐頭頂面:連續運動 開 (速度 " + (CFG.circle.smooth_speed || 5) + "%;控制器沒設定好會自動改逐點)" : "C 罐頭頂面:連續運動 關 (逐點)", 3500);
+  } catch (err) { e.target.checked = !on; toast("設定儲存失敗:" + err.message); }
+};
 
 // ---------------- 自動判斷工件 ----------------
 $("#btn-classify").onclick = async () => {

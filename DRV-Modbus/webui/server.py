@@ -52,7 +52,7 @@ DEFAULT_CONFIG = {
     "seam": {"board_h": 0.0, "step_mm": 2.0, "approach": 3.0, "press": 0.0, "reverse": False, "source": "auto", "look_dz": 150.0},
     "verify": {"target": "auto", "radius": 8.0, "dz": 0.0},
     "circle": {"views": 1, "inset": 2.5, "approach": 5.0, "press": 0.0, "step_mm": 8.0, "cw": False, "tilt_deg": 0.0,
-               "bottom_tilt": 15.0, "bottom_offset": 0.0, "smooth": False},
+               "bottom_tilt": 15.0, "bottom_offset": 0.0, "smooth": False, "smooth_speed": 5.0},
     "pivot": {"tilt": 12.0, "guess_len": 260.0, "approach": 40.0, "pen_len": 0.0},
     "ridge": {"views": 5, "approach": 5.0, "press": 0.0, "step_mm": 2.0, "end_margin": 8.0, "reverse": False, "segmented": False},
     "scan": {"cam_h": 380.0, "radius": 60.0, "n_ring": 8, "clearance": 40.0, "obj_h": 0.0,
@@ -486,7 +486,7 @@ def task_registry(cfg):
         a += ["--pen-len", str(pen_len)] if pen_len and tilt > 0 else []
         a += ["--bottom-offset", str(cc["bottom_offset"])] if target == "bottom" and cc.get("bottom_offset") else []
         a += ["--cw"] if cc.get("cw") else []
-        a += ["--smooth"] if cc.get("smooth") else []
+        a += ["--smooth", "--smooth-speed", str(float(cc.get("smooth_speed") or 5.0))] if cc.get("smooth") else []
         return a + (["--go"] if mode == "go" else [])
 
     return {
@@ -526,6 +526,8 @@ def task_registry(cfg):
                                           "--guess-len", str(cfg.get("pivot", {}).get("guess_len", 260.0)),
                                           "--approach", str(cfg.get("pivot", {}).get("approach", 40.0)),
                                           "--speed", str(min(15, int(cm.get("speed", 10))))] + (["--go"] if m == "go" else [])},
+        "smooth_diag": {"label": "連續運動:檢查控制器 (唯讀)", "script": "smooth_motion.py", "uses_camera": False,
+                        "moves": False, "build": lambda m: ["diag"]},
         "pen_tip_twin": {"label": "筆尖 3D (分身算法,不動手臂)", "script": "pen_tip_twin.py", "uses_camera": False,
                          "moves": False,
                          "build": lambda m: ((["--pen-len", str(cfg.get("pivot", {}).get("pen_len"))]

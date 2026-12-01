@@ -155,3 +155,5 @@ details > summary .muted { margin-left: 10px; }
 .classify.warn { background: var(--warn-bg); border-color: transparent; }
 .classify .row { margin-top: 6px; }
 .work.picked { border-color: var(--ok); box-shadow: 0 0 0 2px var(--ok-bg); }
+
+.smooth-switch { display: inline-flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 13px; color: var(--accent); font-weight: 600; cursor: pointer; }

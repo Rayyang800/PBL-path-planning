@@ -914,7 +914,7 @@ def run_live(args):
                     print(f"\n[{i + 1}/{len(views)}] {v['name']}:移到 TCP ({v['tcp'][0]:.1f}, {v['tcp'][1]:.1f}, {v['tcp'][2]:.1f})")
                     arm.move(*v["tcp"], ori=home[3:])
                     s, mmv = capture(cam, info, args.n_depth)
-                    tcp_now = request.Get_TCP_Pose(c)
+                    tcp_now = request.Get_TCP_Pose(c) or (list(v["tcp"]) + list(home[3:]))   # 讀不到 = 用剛到位的指令位置
                     d_tcp = np.array(tcp_now[:3]) - np.array(tcp[:3])
                     dpen = np.linalg.solve(A, d_tcp[:2])          # 手臂位移 -> 紙面位移
                     pred_C = hp["C"] + np.array([dpen[0], dpen[1], -d_tcp[2]])

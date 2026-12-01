@@ -1,8 +1,19 @@
 from pymodbus.payload import BinaryPayloadDecoder
 from pymodbus.constants import Endian
+import time
+
+
+def _read(robot_client, addr, n, tries=5):
+    """控制器偶爾回一次錯誤 (實機每次描繪 3~13 次):重試幾次,真的讀不到才回 None"""
+    for i in range(tries):
+        request = robot_client.read_holding_registers(addr, n, 2)
+        if not request.isError():
+            return request
+        time.sleep(0.05 * (i + 1))
+    return request
 
 def Get_TCP_Pose(robot_client):
-    request = robot_client.read_holding_registers(0x00F0, 12, 2)  
+    request = _read(robot_client, 0x00F0, 12)  
 
     if request.isError():
         print("request error!")
@@ -25,7 +36,7 @@ def Get_TCP_Pose(robot_client):
     return x , y , z , rx, ry, rz
 
 def Get_Pose_Flag(robot_client):
-    request = robot_client.read_holding_registers(0x031F, 1, 2)  
+    request = _read(robot_client, 0x031F, 1)  
     if request.isError():
         print("request error!")
         return
