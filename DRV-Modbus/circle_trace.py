@@ -252,6 +252,18 @@ def main():
                 twin = twin_check.Twin()
                 tip = pen_tip_twin.estimate(hp, tcp, cal["data"], twin.model["hand_eyes"], args.pen_len)
                 print(f"  筆尖 (分身推算) {np.round(tip['p'], 1).tolist()} mm,筆長來源 {tip['z_source']} ±{tip['z_unc']:.1f}")
+                # 之前沿圓碰 4 點反推過的筆尖側向位置 (換筆 / 重新夾筆後要重做:--touch-points 4,網頁勾「重新校正筆尖」)
+                if args.touch_points is None:
+                    try:
+                        st_ = CalibrationStore().load_latest("pen_tip_tilt")
+                        if abs(float(st_["data"]["pen_len"]) - float(tip["p"][2])) <= 1.0:
+                            tip = dict(tip, p=np.r_[st_["data"]["p_xy"], tip["p"][2]], xy_source=st_.get("source_run"))
+                            print(f"  筆尖側向位置用之前 4 點反推的 {np.round(st_['data']['p_xy'], 1).tolist()} mm "
+                                  f"({os.path.basename(str(st_.get('source_run')))});這次只碰起點一點")
+                        else:
+                            print(f"  之前反推筆尖時的筆長 {st_['data']['pen_len']} 和這次 {tip['p'][2]:g} 不同,不用,改碰 4 點")
+                    except FileNotFoundError:
+                        pass
             if args.smooth and args.go:
                 sm = smooth_motion.Smooth(c, log)
                 try:
@@ -468,7 +480,8 @@ def main():
             # 筆尖在法蘭座標的側向位置 (手眼推的,各次差到 10 mm) 錯 1 mm,傾斜 15 度時整圈高度就差 ±0.3 mm、
             # 一圈一個起伏 (12-02 實機:先往上離開紙、再下來回到起點)。紙面不平也是一圈一個起伏。
             # 所以人工碰 N 點,擬合 dz(角度) = z0 + a cos + b sin,每點用自己的高度。
-            dz_pts, n_touch = np.full(len(path_robot), dz), (args.touch_points or (4 if args.target == "bottom" else 1))
+            n_touch = args.touch_points or (4 if args.target == "bottom" and not (tilted and tip.get("xy_source")) else 1)
+            dz_pts = np.full(len(path_robot), dz)
             redescend, fitted = False, False
             if tilted and genuine and n_touch > 1:
                 n_p = len(path_robot)
@@ -566,6 +579,13 @@ def main():
                         fitted = True
                         print(f"  {'修正筆尖後' if tip_fix else ''}剩下的整圈高低差 ±{amp:.2f} mm (紙面不平等),每點用擬合高度"
                               + (f",殘差 {np.sqrt(np.mean(resid ** 2)):.2f} mm" if len(obs) > 3 else ""))
+                        if len(obs) >= 4 and np.sqrt(np.mean(resid ** 2)) < 0.5 and (tip_fix or d_tip < 0.5):
+                            CalibrationStore().save("pen_tip_tilt", {
+                                "p_xy": [float(v) for v in np.asarray(tip["p"])[:2]], "pen_len": float(tip["p"][2]),
+                                "tilt_deg": args.tilt_deg, "tip_fix": tip_fix, "obs": obs,
+                                "resid_mm": float(np.sqrt(np.mean(resid ** 2)))}, source_run=os.path.basename(str(log.path)),
+                                notes="傾斜時沿圓碰 4 點反推的筆尖側向位置 (法蘭座標);換筆 / 重新夾筆後要重做")
+                            print("  筆尖側向位置已存檔,下次傾斜描繪自動使用 (只碰起點一點)")
                         log.event("touch_fit", obs=obs, tip_fix=tip_fix, tip_dxy_raw=[float(dpx), float(dpy)],
                                   pen_tip=np.asarray(tip["p"]).tolist(), coef=coef.tolist(), amp_mm=amp,
                                   resid_mm=resid.tolist(), dz_pts=dz_pts.tolist())

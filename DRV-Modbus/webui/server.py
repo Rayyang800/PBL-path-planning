@@ -52,7 +52,7 @@ DEFAULT_CONFIG = {
     "seam": {"board_h": 0.0, "step_mm": 2.0, "approach": 3.0, "press": 0.0, "reverse": False, "source": "auto", "look_dz": 150.0},
     "verify": {"target": "auto", "radius": 8.0, "dz": 0.0},
     "circle": {"views": 1, "inset": 2.5, "approach": 5.0, "press": 0.0, "step_mm": 8.0, "cw": False, "tilt_deg": 0.0,
-               "bottom_tilt": 15.0, "bottom_offset": 0.0, "smooth": False, "smooth_speed": 5.0},
+               "bottom_tilt": 15.0, "bottom_offset": 0.0, "smooth": False, "smooth_speed": 5.0, "retouch": False},
     "pivot": {"tilt": 12.0, "guess_len": 260.0, "approach": 40.0, "pen_len": 0.0},
     "ridge": {"views": 5, "approach": 5.0, "press": 0.0, "step_mm": 2.0, "end_margin": 8.0, "reverse": False, "segmented": False},
     "scan": {"cam_h": 380.0, "radius": 60.0, "n_ring": 8, "clearance": 40.0, "obj_h": 0.0,
@@ -485,6 +485,7 @@ def task_registry(cfg):
         pen_len = cfg.get("pivot", {}).get("pen_len")
         a += ["--pen-len", str(pen_len)] if pen_len and tilt > 0 else []
         a += ["--bottom-offset", str(cc["bottom_offset"])] if target == "bottom" and cc.get("bottom_offset") else []
+        a += ["--touch-points", "4"] if target == "bottom" and cc.get("retouch") else []
         a += ["--cw"] if cc.get("cw") else []
         a += ["--smooth", "--smooth-speed", str(float(cc.get("smooth_speed") or 5.0))] if cc.get("smooth") else []
         return a + (["--go"] if mode == "go" else [])
