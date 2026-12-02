@@ -290,12 +290,12 @@ class Arm:
         # 11-22 查 runs/:寫 0 之後手臂約 0.6 秒內減速停下 (4 次停在離目標 29~206 mm 處、之後不再移動)。
         # 減速中就讀位置當「抬起」的起點會斜著抬,所以等到連續兩次讀到同一個位置 (最多 5 秒) 再往下。
         p1 = request.Get_TCP_Pose(self.c)
-        moving, t0 = True, time.time()
+        moving, t0 = True, time.monotonic()
         while True:
             time.sleep(0.6)
             p2 = request.Get_TCP_Pose(self.c)
             moving = p1 is None or p2 is None or send._pos_dist(p1, p2) > 0.5
-            if not moving or time.time() - t0 > 5.0:
+            if not moving or time.monotonic() - t0 > 5.0:
                 break
             p1 = p2
         self.log.event("stop", reason=why, pose=p2, still_moving=moving)

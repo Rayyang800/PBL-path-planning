@@ -373,7 +373,7 @@ def main():
 
             def follow(points, what):
                 """目前在 points[0]:沿 points 走完。連續運動可用就用,否則逐點。回傳走到第幾點。"""
-                k, t0 = 1, time.time()
+                k, t0 = 1, time.monotonic()
                 how = "smooth" if sm else "segmented"
                 while k < len(points):
                     if sm:
@@ -400,7 +400,7 @@ def main():
                         ch = ask(f"暫停 ({what} {k - 1}/{len(points) - 1}):r = 繼續 / q = 抬起回 home > ").strip().lower()
                     if ch == "q":
                         raise Quit("使用者結束")
-                sec = time.time() - t0
+                sec = time.monotonic() - t0
                 log.event("path_done", what=what, how=how, seconds=round(sec, 1), points=len(points) - 1)
                 print(f"  {what}完成:{len(points) - 1} 段,{sec:.0f} 秒 ({'連續' if sm else '逐點'})")
                 return len(points) - 1
@@ -469,7 +469,7 @@ def main():
             # 一圈一個起伏 (12-02 實機:先往上離開紙、再下來回到起點)。紙面不平也是一圈一個起伏。
             # 所以人工碰 N 點,擬合 dz(角度) = z0 + a cos + b sin,每點用自己的高度。
             dz_pts, n_touch = np.full(len(path_robot), dz), (args.touch_points or (4 if args.target == "bottom" else 1))
-            redescend = False
+            redescend, fitted = False, False
             if tilted and genuine and n_touch > 1:
                 n_p = len(path_robot)
                 th = np.arctan2(path3[:, 1] - rim["center"][1], path3[:, 0] - rim["center"][0])
@@ -479,12 +479,18 @@ def main():
                     return [float(path_robot[k][0] + shift[0]), float(path_robot[k][1] + shift[1]),
                             float(path_robot[k][2] + dz + h)] + list(oris[k])
                 air_t = [at(k, lift) for k in range(n_p)]
-                route, prev = [at(0, 0.0), air_t[0]], 0
-                for k in ks:
-                    route += air_t[prev + 1:k + 1] + [at(k, -3.0), air_t[k]]
-                    prev = k
-                route += air_t[prev + 1:] + [tp.raised(air_t[-1]), up, at(0, args.approach)]
-                chk = tp.check_moves(route, tp.q_start)
+                # 其他點最低可以找到「規劃高度和起點接觸高度較低者」再往下 8 / 6.5 / 5 mm (分身允許的最深的)。
+                # 12-02 實機:第 20 點 (圓的另一邊) 比起點低 4 mm 以上,原本只開放到估計下 3 mm,碰不到
+                for drop in (8.0, 6.5, 5.0):
+                    h_lo = min(dz, 0.0) - dz - drop
+                    route, prev = [at(0, 0.0), air_t[0]], 0
+                    for k in ks:
+                        route += air_t[prev + 1:k + 1] + [at(k, h_lo), air_t[k]]
+                        prev = k
+                    route += air_t[prev + 1:] + [tp.raised(air_t[-1]), up, at(0, args.approach)]
+                    chk = tp.check_moves(route, tp.q_start)
+                    if chk["ok"]:
+                        break
                 if not chk["ok"]:
                     print(f"  多點接觸的路線沒通過分身檢查 ({chk['reason']}),只用起點一點的高度")
                     log.event("touch_points", ok=False, reason=chk["reason"])
@@ -500,8 +506,12 @@ def main():
                         a_k = at(k, args.approach)
                         arm.move(*a_k[:3], ori=a_k[3:])
                         print(f"\n=== 第 {k} 點 (圓上 {np.degrees(th[k] - th[0]) % 360:.0f} 度):估計接觸 z "
-                              f"{path_robot[k][2] + dz:.2f},最低到 z {path_robot[k][2] + dz - 3.0:.2f} ===")
-                        xk, yk, zk, real = touch(a_k[0], a_k[1], a_k[2], path_robot[k][2] + dz - 3.0, air_t[k][2])
+                              f"{path_robot[k][2] + dz:.2f},最低到 z {path_robot[k][2] + dz + h_lo:.2f} ===")
+                        z_lo = path_robot[k][2] + dz + h_lo
+                        xk, yk, zk, real = touch(a_k[0], a_k[1], a_k[2], z_lo, air_t[k][2])
+                        if real and zk < z_lo + 0.6 and ask(
+                                "  已經到最低高度附近:筆真的有點出顏色嗎?(y = 採用 / Enter = 不採用這點) ").strip().lower() != "y":
+                            real = False
                         arm.move(xk, yk, air_t[k][2])
                         if abs(xk - a_k[0]) > 0.05 or abs(yk - a_k[1]) > 0.05:
                             arm.move(*air_t[k][:3])
@@ -519,23 +529,51 @@ def main():
                     redescend = True
                     if len(obs) >= 3:
                         kk = np.array([o[0] for o in obs])
+                        print(f"  {len(obs)} 點接觸 (和估計差):" + "、".join(f"第{k_}點 {d_:+.2f}" for k_, d_ in obs) + " mm")
+                        z_obs = np.array([path_robot[k_][2] + d_ for k_, d_ in obs])      # 實際碰到時的 TCP z
+                        # 反推筆尖側向位置 (法蘭座標):筆尖真的在 p + d 時,碰到紙的 TCP z = 規劃 - (R d)_z + 常數。
+                        # 筆長方向 (R[2,2] 整圈幾乎一樣) 和常數分不開,只解 x、y。
+                        Rk = [twin_check.R_of(oris[k_]) for k_ in kk]
+                        Mt = np.array([[1.0, -Rm[2, 0], -Rm[2, 1]] for Rm in Rk])
+                        c_t, dpx, dpy = np.linalg.lstsq(Mt, z_obs - path_robot[kk, 2], rcond=None)[0]
+                        d_tip = float(np.hypot(dpx, dpy))
+                        tip_fix = None
+                        if d_tip > 12.0:
+                            print(f"  反推筆尖側向偏 {d_tip:.1f} mm 太大 (不合理),不改筆尖,只修高度")
+                        elif d_tip >= 0.5:
+                            tip2 = dict(tip, p=np.asarray(tip["p"], float) + np.array([dpx, dpy, 0.0]))
+                            try:
+                                tp2 = tilt_plan.TiltPlan(cal["data"], tcp, tip2, rim["center"], rim["r_outer"],
+                                                         max(h_draw, obj["h_max"]) + 3.0, args.tilt_deg, twin=twin,
+                                                         inward=args.tilt_in)
+                                tp2.set_path(make_path(r_draw), o_pen, args.target)
+                                tp2.verify(air_lift=args.air_lift)
+                                tp, tip = tp2, tip2
+                                path_robot = np.array([p_[:3] for p_ in tp.draw])
+                                oris = [p_[3:] for p_ in tp.draw]
+                                tip_fix = [float(dpx), float(dpy)]
+                                print(f"  反推筆尖側向位置:修正 ({dpx:+.1f}, {dpy:+.1f}) mm (法蘭座標) -> 整圈路徑 (XY 和高度) 重算,"
+                                      f"分身檢查通過")
+                            except tilt_plan.PlanError as e:
+                                print(f"  反推筆尖修正 ({dpx:+.1f}, {dpy:+.1f}) mm 後分身檢查沒過 ({e}),不改筆尖,只修高度")
                         M = np.c_[np.ones(len(kk)), np.cos(th[kk]), np.sin(th[kk])]
-                        dzo = np.array([o[1] for o in obs])
+                        dzo = z_obs - path_robot[kk, 2]                                   # 修正筆尖後剩下的高度差
                         coef = np.linalg.lstsq(M, dzo, rcond=None)[0]
                         resid = dzo - M @ coef
                         dz_pts = np.c_[np.ones(n_p), np.cos(th), np.sin(th)] @ coef
                         dz_pts = np.clip(dz_pts, dzo.min() - 0.5, dzo.max() + 0.5)
                         amp = float(np.hypot(coef[1], coef[2]))
-                        print(f"  {len(obs)} 點接觸 (和估計差):" + "、".join(f"第{k_}點 {d_:+.2f}" for k_, d_ in obs) + " mm")
-                        print(f"  擬合:整圈高低差 ±{amp:.2f} mm (相當於筆尖側向偏約 {amp / np.sin(np.radians(args.tilt_deg)):.0f} mm)"
+                        fitted = True
+                        print(f"  {'修正筆尖後' if tip_fix else ''}剩下的整圈高低差 ±{amp:.2f} mm (紙面不平等),每點用擬合高度"
                               + (f",殘差 {np.sqrt(np.mean(resid ** 2)):.2f} mm" if len(obs) > 3 else ""))
-                        log.event("touch_fit", obs=obs, coef=coef.tolist(), amp_mm=amp,
+                        log.event("touch_fit", obs=obs, tip_fix=tip_fix, tip_dxy_raw=[float(dpx), float(dpy)],
+                                  pen_tip=np.asarray(tip["p"]).tolist(), coef=coef.tolist(), amp_mm=amp,
                                   resid_mm=resid.tolist(), dz_pts=dz_pts.tolist())
                     else:
                         print("  有效接觸點不到 3 點,只用起點一點的高度")
             path_draw = path_robot.copy()
             path_draw[:, :2] += shift
-            if tilted and np.ptp(dz_pts) > 0:
+            if fitted:
                 path_draw[:, 2] = path_robot[:, 2] + dz_pts - args.press
             else:
                 path_draw[:, 2] = np.maximum(path_robot[:, 2] + dz - args.press, path_robot[:, 2] - (zr0 - z_floor))
@@ -546,13 +584,15 @@ def main():
                 except tilt_plan.PlanError as e:
                     raise Quit(f"微調後的路徑沒通過檢查:{e}")
             if redescend:                                   # 多點接觸後在起點上方:垂直下降到起點
+                _, up2 = tp.entry(draw6)                    # 筆尖修正後起點上方會差幾 mm
+                arm.move(*up2[:3], ori=up2[3:])
                 d0 = draw6[0]
                 arm.move(d0[0], d0[1], d0[2] + args.approach, ori=d0[3:])
                 arm.move(*d0[:3], ori=d0[3:])
             # ---------- 描繪 ----------
-            t0 = time.time()
+            t0 = time.monotonic()
             done = follow(draw6, "描繪")
-            log.event("trace_done", points=done, of=len(path_draw) - 1, seconds=round(time.time() - t0, 1))
+            log.event("trace_done", points=done, of=len(path_draw) - 1, seconds=round(time.monotonic() - t0, 1))
             if tilted:
                 refresh(c)
                 for p in tp.escape(list(request.Get_TCP_Pose(c)))[:2]:

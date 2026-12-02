@@ -369,7 +369,7 @@ def main():
             if not args.segmented:
                 # 連續描繪:縫是直線,一次 MovL 從起點走到終點,路徑和逐點相同,只是中間不停 (同 ridge_trace)。
                 end = [float(path[-1][0]), float(path[-1][1]), z_draw]
-                t0 = time.time()
+                t0 = time.monotonic()
                 while True:
                     try:
                         arm.move(*end)
@@ -385,8 +385,8 @@ def main():
                 done = k = len(path) - 1
                 k += 1
                 L = float(np.linalg.norm(np.asarray(end[:2]) - np.asarray(path[0])))
-                log.event("continuous_trace", seconds=round(time.time() - t0, 2), length_mm=L)
-                print(f"  連續描繪完成:{L:.0f} mm,{time.time() - t0:.1f} 秒")
+                log.event("continuous_trace", seconds=round(time.monotonic() - t0, 2), length_mm=L)
+                print(f"  連續描繪完成:{L:.0f} mm,{time.monotonic() - t0:.1f} 秒")
             while k < len(path):
                 try:
                     arm.move(float(path[k][0]), float(path[k][1]), z_draw)

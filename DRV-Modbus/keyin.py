@@ -27,8 +27,8 @@ def read_key():
         if msvcrt.kbhit():
             nxt = msvcrt.getwch()
             if nxt in ("[", "O"):
-                t0 = time.time()
-                while time.time() - t0 < 0.1:   # 吃到序列結尾 (字母或 ~)
+                t0 = time.monotonic()
+                while time.monotonic() - t0 < 0.1:   # 吃到序列結尾 (字母或 ~)
                     if msvcrt.kbhit():
                         c = msvcrt.getwch()
                         if c.isalpha() or c == "~":

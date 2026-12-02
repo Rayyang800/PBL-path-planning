@@ -339,7 +339,7 @@ def main():
                 # 11-18 紀錄:逐點 (每 2 mm) 每點約 2.1 s,100 mm 要 142 s;連續最高速度約 16 mm/s。
                 # 差別只在中斷:移動中按空白 / Ctrl+C 的反應要等這段移動結束 (停止指令未驗證);路徑本身就是畫線的路徑。
                 end = path_draw[-1]
-                t0 = time.time()
+                t0 = time.monotonic()
                 while True:
                     try:
                         arm.move(*map(float, end))
@@ -354,8 +354,8 @@ def main():
                             raise Quit("使用者結束")
                 done = len(path_draw) - 1
                 k = len(path_draw)
-                log.event("continuous_trace", seconds=round(time.time() - t0, 2), length_mm=float(np.linalg.norm(end[:2] - path_draw[0][:2])))
-                print(f"  連續描繪完成:{np.linalg.norm(end[:2] - path_draw[0][:2]):.0f} mm,{time.time() - t0:.1f} 秒")
+                log.event("continuous_trace", seconds=round(time.monotonic() - t0, 2), length_mm=float(np.linalg.norm(end[:2] - path_draw[0][:2])))
+                print(f"  連續描繪完成:{np.linalg.norm(end[:2] - path_draw[0][:2]):.0f} mm,{time.monotonic() - t0:.1f} 秒")
             while k < len(path_draw):
                 try:
                     arm.move(*map(float, path_draw[k]))

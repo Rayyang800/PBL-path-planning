@@ -154,7 +154,7 @@ class RunLog:
 
     def __init__(self, kind, label="", runs_dir=RUNS_DIR, params=None, hardware=None, script=None, argv=None,
                  console=True):
-        self._t0 = time.time()
+        self._t0 = time.monotonic()
         started = _now()
         name = f"{started.strftime('%Y%m%d-%H%M%S')}_{kind}" + (f"_{label}" if label else "")
         os.makedirs(runs_dir, exist_ok=True)
@@ -192,7 +192,7 @@ class RunLog:
     def event(self, type_, **data):
         if self._finished:
             return
-        rec = {"t": round(time.time() - self._t0, 3), "ts": _now().isoformat(timespec="milliseconds"), "type": type_}
+        rec = {"t": round(time.monotonic() - self._t0, 3), "ts": _now().isoformat(timespec="milliseconds"), "type": type_}
         rec.update(data)
         self._events.write(json.dumps(rec, ensure_ascii=False, default=_default) + "\n")
         self._events.flush()

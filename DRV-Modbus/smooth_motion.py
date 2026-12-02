@@ -108,8 +108,8 @@ class Smooth:
 
     def _cmd(self, cmd, want, timeout=5.0):
         self.write(BUF, cmd)
-        t0 = time.time()
-        while time.time() - t0 < timeout:
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < timeout:
             st = self.read(BUF)[0]
             if st == want:
                 return
@@ -134,8 +134,8 @@ class Smooth:
             self.write(BUF + 1, len(part))
             self._cmd(20, 21, 10.0)
         self.write(BUF, 22)
-        t0 = time.time()
-        while time.time() - t0 < 5.0:
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < 5.0:
             if self.read(BUF + 2)[0] == VER:
                 return
             if self.read(BUF)[0] == ST_ERR:
@@ -162,8 +162,8 @@ class Smooth:
             for v in seq:
                 self.write(REG_RL_MODE, v)
                 time.sleep(0.3)
-            t0 = time.time()
-            while time.time() - t0 < 3.0:
+            t0 = time.monotonic()
+            while time.monotonic() - t0 < 3.0:
                 v = self.read(BUF + 2)[0]
                 if v == VER:
                     return
@@ -173,13 +173,13 @@ class Smooth:
         raise SmoothUnavailable(f"RL {self.rl_id} 沒有啟動 (還沒裝 loader?)")
 
     def _still(self, timeout=10.0):
-        t0, last, since = time.time(), self.pose(), time.time()
-        while time.time() - t0 < timeout:
+        t0, last, since = time.monotonic(), self.pose(), time.monotonic()
+        while time.monotonic() - t0 < timeout:
             time.sleep(0.1)
             p = self.pose()
             if max(abs(a - b) for a, b in zip(p, last)) > 0.05 or self.read(REG_MOTION)[0] != 0:
-                since = time.time()
-            elif time.time() - since >= 0.4:
+                since = time.monotonic()
+            elif time.monotonic() - since >= 0.4:
                 return True
             last = p
         return False
@@ -194,8 +194,8 @@ class Smooth:
             if not self._still():
                 raise SmoothStuck("手臂還沒停妥,不關 RL")
             self.write(REG_RL_MODE, 3)
-            t0 = time.time()
-            while time.time() - t0 < 3.0:
+            t0 = time.monotonic()
+            while time.monotonic() - t0 < 3.0:
                 if self.read(REG_RL_STATUS)[0] != 1:
                     return
                 time.sleep(0.05)
@@ -256,7 +256,7 @@ class Smooth:
             sent = True
             self.write(BUF, 1)
             self._event("smooth_start", n=len(pts), speed=speed)
-            t0, last_trace, cancel_t = time.time(), 0.0, None
+            t0, last_trace, cancel_t = time.monotonic(), 0.0, None
             while True:
                 try:
                     st = self.read(BUF)[0]
@@ -268,7 +268,7 @@ class Smooth:
                     if self.read(REG_RL_STATUS)[0] != 1:
                         err = "RL 中途停了 (看教導器警報)"
                         break
-                    now = time.time()
+                    now = time.monotonic()
                     if now - last_trace >= 0.1:
                         last_trace = now
                         self._event("tcp_trace", pose=self.pose(), flag=None)
@@ -282,7 +282,7 @@ class Smooth:
                 except KeyboardInterrupt:
                     why = "ctrl_c"
                     self.write(BUF + 4, 1)
-                    cancel_t = cancel_t or time.time()
+                    cancel_t = cancel_t or time.monotonic()
                     print("\n取消:走完已送出的這一段就停,再抬起回 home (緊急時按實體急停)")
             idx = min(len(pts), self.read(BUF + 3)[0])
             self.release()
@@ -292,9 +292,9 @@ class Smooth:
             try:
                 if sent:
                     self.write(BUF + 4, 1)
-                    t1 = time.time()
+                    t1 = time.monotonic()
                     while self.read(BUF)[0] not in (ST_DONE, ST_ERR):
-                        if time.time() - t1 > 20.0:
+                        if time.monotonic() - t1 > 20.0:
                             raise SmoothStuck("取消後 20 秒還沒停")
                         time.sleep(0.05)
                 self.release()

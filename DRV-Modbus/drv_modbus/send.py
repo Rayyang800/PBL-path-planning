@@ -46,23 +46,23 @@ def Go_Position(c, x, y, z, rx, ry, rz, speed = 20, mov = 0, block = True, timeo
     start_timeout 秒內都沒有 -> 手臂沒接受指令,丟 CommandIgnored。
     on_poll(): 等待期間反覆呼叫;回傳 True 或按 Ctrl+C -> 送停止指令並丟 Interrupted。
     有進行中的 run_log 紀錄時,自動記錄 cmd_move / tcp_trace (約 10 Hz) / move_done / move_error。"""
-    t0 = time.time()
+    t0 = time.monotonic()
     _log("cmd_move", pose=[x, y, z, rx, ry, rz], speed=speed, mov="MovL" if mov == MovL else "MovP",
          frame="robot_mm_deg", block=block)
     try:
         end = _go(c, x, y, z, rx, ry, rz, speed, mov, block, timeout, start_timeout, arrive_tol, on_poll)
         if block:
-            _log("move_done", pose=end, dt=round(time.time() - t0, 3))
+            _log("move_done", pose=end, dt=round(time.monotonic() - t0, 3))
     except KeyboardInterrupt:
         Stop(c)
-        _log("move_error", error="ctrl_c", dt=round(time.time() - t0, 3))
+        _log("move_error", error="ctrl_c", dt=round(time.monotonic() - t0, 3))
         raise Interrupted("ctrl_c")
     except Interrupted:
         Stop(c)
-        _log("move_error", error="key", dt=round(time.time() - t0, 3))
+        _log("move_error", error="key", dt=round(time.monotonic() - t0, 3))
         raise Interrupted("key")
     except Exception as e:
-        _log("move_error", error=repr(e), dt=round(time.time() - t0, 3))
+        _log("move_error", error=repr(e), dt=round(time.monotonic() - t0, 3))
         raise
 
 
@@ -72,7 +72,7 @@ def _go(c, x, y, z, rx, ry, rz, speed, mov, block, timeout, start_timeout, arriv
     last_trace = [0.0]
 
     def trace(flag, pose=None):
-        now = time.time()
+        now = time.monotonic()
         if now - last_trace[0] >= TRACE_PERIOD:
             last_trace[0] = now
             _log("tcp_trace", pose=pose if pose is not None else request.Get_TCP_Pose(c), flag=flag)
@@ -98,7 +98,7 @@ def _go(c, x, y, z, rx, ry, rz, speed, mov, block, timeout, start_timeout, arriv
     if block == False:
         return
 
-    t0 = time.time()
+    t0 = time.monotonic()
     if start is not None and _pos_dist(start, target) > arrive_tol:
         while True:   # 等手臂開始動
             f = request.Get_Pose_Flag(c)
@@ -106,7 +106,7 @@ def _go(c, x, y, z, rx, ry, rz, speed, mov, block, timeout, start_timeout, arriv
             trace(f, p)
             if f != 1 or (p is not None and _pos_dist(p, start) > 0.3):
                 break
-            if time.time() - t0 > start_timeout:
+            if time.monotonic() - t0 > start_timeout:
                 raise CommandIgnored(
                     f"手臂沒有執行移動指令 ({start_timeout:.0f} 秒內旗標維持 {f}、位置沒變)。可能原因:"
                     "教導器不在外部/遠端控制模式、伺服未開、目標超出可達範圍。請看教導器畫面")
@@ -120,7 +120,7 @@ def _go(c, x, y, z, rx, ry, rz, speed, mov, block, timeout, start_timeout, arriv
             raise Interrupted()
         pos_flag = request.Get_Pose_Flag(c)
         trace(pos_flag)
-        if time.time() - t0 > timeout:
+        if time.monotonic() - t0 > timeout:
             raise TimeoutError(
                 f"手臂 {timeout} 秒內沒有到位 (到位旗標={pos_flag})。"
                 "請查看教導器是否有警報、目標是否超出可達範圍,清除後再試")
