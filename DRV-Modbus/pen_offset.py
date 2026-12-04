@@ -9,6 +9,13 @@
 11-18 實測:脊線 3 次都往同一側偏 0.66~1.06 mm、罐頭圓心偏 (+0.8, +0.9) mm (扣掉深度圓心誤差後) -> 筆尖校正有約 1 mm 固定偏移。
 
 紀錄存在 calibrations/pen_xy_offset/ (每筆:n 方向、b 量到的偏移 (已加回當時套用的修正)、來源)。
+
+12-05 回授修正擴充 (網頁「回授修正」開關 = 各任務的 --no-pen-offset):
+  - match:只用條件相同的紀錄。罐頭底面 (傾斜) 的偏差含筆長、筆尖側向位置的誤差,
+    所以用 kind "circle_bottom" 另外學,而且傾斜角、筆長、筆尖校正版本都要一樣才用。
+  - 圓的「半徑」也回授 (calibrations/circle_radial/):筆跡整圈往內 / 往外 (徑向平均偏差) -> 下次描繪半徑反向修正。
+    12-02 14:50 底面實測筆跡整圈往罐壁偏 3.24 mm (筆長誤差 × sin 傾角),這個量用一次就能補回去。
+    記錄的是「沒修正時」的偏差 e (量到的 - 當時套用的修正),所以不會越修越歪;取最近幾筆的中位數。
 """
 import json
 
@@ -17,7 +24,21 @@ import numpy as np
 from run_log import CalibrationStore
 
 NAME = "pen_xy_offset"
+RADIAL = "circle_radial"
 MAX_ABS = 3.0          # 超過 3 mm 的修正不信 (可能是目標本身找錯)
+MAX_RADIAL = 5.0       # 半徑修正上限 (mm)
+
+
+def _matches(d, match):
+    """紀錄 d 的條件和 match 一樣 (數字差 < 0.51 視為一樣;match 沒有的鍵不管)。"""
+    for k, v in (match or {}).items():
+        w = d.get(k)
+        if isinstance(v, (int, float)) and isinstance(w, (int, float)):
+            if abs(float(v) - float(w)) > 0.51:
+                return False
+        elif w != v:
+            return False
+    return True
 
 
 def record(n_list, b_list, applied, kind, run=None, extra=None):
@@ -32,7 +53,7 @@ def record(n_list, b_list, applied, kind, run=None, extra=None):
     return True
 
 
-def learned(kind=None, n_last=8):
+def learned(kind=None, n_last=8, match=None):
     """回傳 (o (2,), 說明, 筆數)。資料不夠 (某方向沒有約束) 時該方向給 0。
     kind:只用同一種工件的紀錄 ("ridge" / "seam" / "circle")。11-25:同一個紙面方向上,縫合的偏差是 -1.1 mm、
     脊線是 +0.9 mm,方向相反 -> 不是單純的筆尖偏移,而是每種工件各自的系統偏差 (量測基準不同);
@@ -46,6 +67,8 @@ def learned(kind=None, n_last=8):
         except (OSError, ValueError, KeyError):
             continue
         if kind is not None and d.get("kind") != kind:
+            continue
+        if not _matches(d, match):
             continue
         N += d["n"]
         B += d["b"]
@@ -67,3 +90,38 @@ def learned(kind=None, n_last=8):
     if np.linalg.norm(o) > MAX_ABS:
         return np.zeros(2), "回饋算出的偏移太大,不修正", k
     return o, note, k
+
+
+# ---------------- 圓的半徑回授 ----------------
+def record_radial(measured, applied, kind, cond=None, run=None, extra=None):
+    """measured:筆跡相對「目標圓」的徑向平均偏差 (正 = 偏外);applied:當時描繪半徑加了多少修正。
+    存「沒修正時」的偏差 e = measured - applied。"""
+    e = float(measured) - float(applied or 0.0)
+    if not np.isfinite(e) or abs(e) > MAX_RADIAL:
+        return False
+    CalibrationStore().save(RADIAL, {"e": e, "kind": kind, **(cond or {}), **(extra or {})}, source_run=run,
+                            notes="筆跡回饋:圓的徑向偏差 (沒修正時);下次描繪半徑 -= 中位數")
+    return True
+
+
+def learned_radial(kind, cond=None, n_last=5):
+    """回傳 (半徑修正 dr, 說明, 筆數)。dr 要加到描繪半徑上 (= -最近幾筆 e 的中位數)。"""
+    st = CalibrationStore()
+    es = []
+    for p_ in reversed(st.history(RADIAL)):
+        try:
+            with open(p_, encoding="utf-8") as f:
+                d = json.load(f)["data"]
+        except (OSError, ValueError, KeyError):
+            continue
+        if d.get("kind") != kind or not _matches(d, cond):
+            continue
+        es.append(float(d["e"]))
+        if len(es) >= n_last:
+            break
+    if not es:
+        return 0.0, "沒有條件相同的半徑回饋紀錄,不修正", 0
+    dr = -float(np.median(es))
+    if abs(dr) > MAX_RADIAL:
+        return 0.0, "半徑回饋太大,不修正", len(es)
+    return dr, f"最近 {len(es)} 筆{kind}半徑回饋 (筆跡平均{'往內' if dr > 0 else '往外'} {abs(dr):.2f} mm)", len(es)

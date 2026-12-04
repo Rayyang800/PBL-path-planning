@@ -37,6 +37,8 @@
 
     <div class="card" id="works">
       <div class="card-head"><h2>選工件開始描繪</h2><span class="muted small">預覽 = 手臂不動 · 開始 = 手臂會動</span>
+        <label class="smooth-switch" title="畫完會自動量筆跡;開著時,下次描繪前先扣掉量到的系統偏差 (筆尖 XY 偏移、圓的半徑)。每種工件分開學">
+          <input type="checkbox" id="feedback-toggle"> 回授修正</label>
         <button class="btn" id="btn-classify" title="拍一張照片判斷是 A / B / C (手臂不動)">自動判斷工件</button></div>
       <div class="classify" id="classify-box" hidden></div>
       <div class="works">
@@ -191,6 +193,9 @@
       <div class="task-row"><div><b>C 罐頭底面 (傾斜,已暫停)</b><div class="muted small">11/29 評估:筆太粗,貼到底角要 35~45°,手臂到不了或夾爪撞;15° 會擦到罐頭。保留程式,一定要填「尺量筆長」</div></div>
         <div class="row"><button class="btn" data-launch="circle_bottom" data-mode="dry">預覽</button>
           <button class="btn" data-launch="circle_bottom" data-mode="go">開始</button></div></div>
+      <div class="task-row"><div><b>筆尖側向校正:法蘭旋轉畫點 (底面傾斜用)</b><div class="muted small">護貝紙校正後做。從 home 的 XY 垂直下到紙面,只轉法蘭 (rz) 在 5 個角度各畫一個小十字 → 量出筆尖離法蘭軸的 XY。紙上不要放工件;要先在設定填「尺量筆長」。換筆、重夾後重做</div></div>
+        <div class="row"><button class="btn" data-launch="pen_spin" data-mode="dry">預覽</button>
+          <button class="btn primary" data-launch="pen_spin" data-mode="go">執行</button></div></div>
       <div class="task-row"><div><b>快速校正</b><div class="muted small">工件上 ±step,旋轉+平移</div></div>
         <div class="row"><button class="btn" data-launch="quick_calib" data-mode="dry">dry-run</button>
           <button class="btn primary" data-launch="quick_calib" data-mode="go">執行</button></div></div>

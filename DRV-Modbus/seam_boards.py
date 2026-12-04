@@ -120,6 +120,30 @@ def seam_midline(fe, step_mm=2.0):
     return 0.5 * (on_line(a0, a1) + on_line(b0, b1))
 
 
+def _side_stats(prof, lo, hi, win):
+    """touching_seam 的剖面統計 (向量化)。對 x = lo..hi-1:兩側窗 side = prof[x-3win : x-win//2] + prof[x+win//2 : x+3win]
+    (超出邊界的部分截掉,和以前逐點算的結果完全一樣),回傳 (x, median(side), std(diff(side))/sqrt2 + 1e-3);
+    side 太短 (< win) 的 x 跳過。12-05:以前逐點呼叫 numpy 約 4.6 萬次,判斷工件要 3.4 秒,向量化後約 0.1 秒。"""
+    n = len(prof)
+    xs = np.arange(lo, hi)
+    a0, a1 = np.maximum(0, xs - 3 * win), np.maximum(0, xs - win // 2)
+    b0, b1 = np.minimum(n, xs + win // 2), np.minimum(n, xs + 3 * win)
+    la, lb = a1 - a0, np.maximum(0, b1 - b0)
+    L = la + lb
+    keep = L >= win
+    xs, a0, b0, la, L = xs[keep], a0[keep], b0[keep], la[keep], L[keep]
+    med, noise = np.empty(len(xs)), np.empty(len(xs))
+    for Lk in np.unique(L):                                           # 同樣長度的一起算 (大多數 x 都是同一個長度)
+        sel = np.nonzero(L == Lk)[0]
+        j = np.arange(Lk)[None, :]
+        la_s = la[sel][:, None]
+        idx = np.where(j < la_s, a0[sel][:, None] + j, b0[sel][:, None] + (j - la_s))
+        side = prof[idx]
+        med[sel] = np.median(side, axis=1)
+        noise[sel] = np.std(np.diff(side, axis=1), axis=1) / np.sqrt(2) + 1e-3
+    return xs, med, noise
+
+
 def touching_seam(frame, pf, board, board_h_mm=0.0, step_mm=2.0, ppm=4.0, margin_mm=4.0,
                   min_contrast=3.0, min_score=4.0, max_tilt_deg=6.0):
     """兩板貼合 (中間看不到白紙) 時:在那一大塊暗區裡找一條「筆直、比兩側更暗或更亮」的細線當縫。
@@ -163,14 +187,11 @@ def touching_seam(frame, pf, board, board_h_mm=0.0, step_mm=2.0, ppm=4.0, margin
             prof = np.bincount(idx[ok], weights=img[ok], minlength=w) / np.maximum(np.bincount(idx[ok], minlength=w), 1)
             lo, hi = int(0.2 * w), int(0.8 * w)
             win = int(5 * ppm)
+            xs_, med, noise = _side_stats(prof, lo, hi, win)
             for sign in (1, -1):                                      # 1: 暗線, -1: 亮線
-                for x in range(lo, hi):
-                    side = np.r_[prof[max(0, x - 3 * win):max(0, x - win // 2)], prof[x + win // 2:x + 3 * win]]
-                    if len(side) < win:
-                        continue
-                    c = sign * (np.median(side) - prof[x])
-                    noise = np.std(np.diff(side)) / np.sqrt(2) + 1e-3
-                    cands.append({"score": float(c / noise), "contrast": float(c), "axis": axis, "tilt": float(tilt),
+                c_ = sign * (med - prof[xs_])
+                for x, c, nz in zip(xs_.tolist(), c_.tolist(), noise.tolist()):
+                    cands.append({"score": float(c / nz), "contrast": float(c), "axis": axis, "tilt": float(tilt),
                                   "x": x, "sign": sign, "w": w, "h": h})
     if not cands:
         return {"ok": False, "reason": "板子太小"}

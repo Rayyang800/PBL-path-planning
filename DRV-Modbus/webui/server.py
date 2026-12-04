@@ -45,7 +45,7 @@ ROBOT_IP = "192.168.1.1"
 
 DEFAULT_CONFIG = {
     "workpiece": {"type": "B", "surface_h": 0.0, "notes": "", "depth_bias": 1.9},
-    "common": {"speed": 15, "pen_loaded": True},
+    "common": {"speed": 15, "pen_loaded": True, "feedback": True},
     "sheet": {"cols": 3, "rows": 3, "margin": 12.0, "stroke": 4.0, "hop": 5.0, "press": 0.0, "touch_all": False,
               "no_refine": False},
     "quick": {"step": 10.0, "hop": 3.0, "press": 0.0, "start_x": None, "start_y": None},
@@ -451,6 +451,8 @@ def task_registry(cfg):
     """回傳 {task_id: {label, script, uses_camera, moves, build(mode) -> argv}}。"""
     cm, sh, qk, sm, wp_ = cfg["common"], cfg["sheet"], cfg["quick"], cfg["seam"], cfg["workpiece"]
     pen = ["--pen-loaded"] if cm.get("pen_loaded") else []
+    # 回授修正 (網頁開關):關掉 = 不用之前筆跡學到的修正 (筆跡仍會記錄)
+    nofb = [] if cm.get("feedback", True) else ["--no-pen-offset"]
     spd = ["--speed", str(int(cm.get("speed", 15)))]
 
     def sheet(mode):
@@ -488,7 +490,13 @@ def task_registry(cfg):
         a += ["--touch-points", "4"] if target == "bottom" and cc.get("retouch") else []
         a += ["--cw"] if cc.get("cw") else []
         a += ["--smooth", "--smooth-speed", str(float(cc.get("smooth_speed") or 5.0))] if cc.get("smooth") else []
-        return a + (["--go"] if mode == "go" else [])
+        return a + nofb + (["--go"] if mode == "go" else [])
+
+    def pen_spin(mode):
+        pen_len = cfg.get("pivot", {}).get("pen_len")
+        if not pen_len:
+            raise ValueError("先在設定填「尺量筆長」(法蘭面到筆尖 mm)")
+        return ["--pen-len", str(pen_len)] + spd + pen + (["--go"] if mode == "go" else [])
 
     return {
         "verify_circle": {"label": "畫圓驗證 (視覺 -> 筆尖)", "script": "pen_verify_circle.py", "uses_camera": True,
@@ -507,7 +515,7 @@ def task_registry(cfg):
                                               "--step-mm", str(sm.get("step_mm", 2.0)), "--speed", str(min(15, int(cm.get("speed", 10))))]
                                            + ["--seam-source", str(sm.get("source") or "auto")]
                                            + ["--look-dz", str(float(sm.get("look_dz") if sm.get("look_dz") is not None else 150.0))]
-                                           + (["--reverse"] if sm.get("reverse") else []) + (["--go"] if m == "go" else []))},
+                                           + (["--reverse"] if sm.get("reverse") else []) + nofb + (["--go"] if m == "go" else []))},
         "depth_closeup": {"label": "近距離深度量測 (手臂下降 150 mm)", "script": "depth_closeup.py", "uses_camera": True,
                           "moves": True, "always_moves": True,
                           "build": lambda m: ["--dz", "150", "--board-h", str(float(sm.get("board_h") or 5.0))]},
@@ -517,11 +525,13 @@ def task_registry(cfg):
                                             "--end-margin", str(rg.get("end_margin", 8.0)),
                                             "--speed", str(min(15, int(cm.get("speed", 10))))]
                                            + (["--reverse"] if rg.get("reverse") else [])
-                                           + (["--segmented"] if rg.get("segmented") else []) + (["--go"] if m == "go" else [])},
+                                           + (["--segmented"] if rg.get("segmented") else []) + nofb + (["--go"] if m == "go" else [])},
         "circle_trace": {"label": "罐頭頂面外圈 (工件 C)", "script": "circle_trace.py", "uses_camera": True, "moves": True,
                          "build": lambda m: circle(m, "rim", float(cc.get("tilt_deg") or 0.0))},
         "circle_bottom": {"label": "罐頭底面外圍 傾斜 (工件 C)", "script": "circle_trace.py", "uses_camera": True, "moves": True,
                           "build": lambda m: circle(m, "bottom", float(cc.get("bottom_tilt") or 15.0))},
+        "pen_spin": {"label": "筆尖側向校正 (法蘭旋轉畫點)", "script": "pen_spin_calib.py", "uses_camera": True, "moves": True,
+                     "build": pen_spin},
         "pen_pivot": {"label": "筆尖 3D 校正 (傾斜描繪用)", "script": "pen_pivot.py", "uses_camera": False, "moves": True,
                       "build": lambda m: ["--tilt", str(cfg.get("pivot", {}).get("tilt", 12.0)),
                                           "--guess-len", str(cfg.get("pivot", {}).get("guess_len", 260.0)),
@@ -865,25 +875,38 @@ def status_payload():
 
 
 def classify_workpiece():
-    """拍一張 (彩色 + 15 幀深度) 判斷 A / B / C。不動手臂;照片與判斷結果記在 runs/*_classify。"""
+    """拍一張 (彩色 + 15 幀深度) 判斷 A / B / C。不動手臂;照片與判斷結果記在 runs/*_classify。
+    12-05:判斷本身改成平行 + 只算決策樹會用到的分支 (約 0.2~0.5 秒);存照片 (PNG 編碼) 改在回傳之後背景做。"""
     import workpiece_classify as wc
     if App.tasks.status()["running"]:
         raise RuntimeError("任務執行中,相機在任務那邊,結束後再判斷")
+    t0 = time.perf_counter()
     snap = App.camw.capture(n_depth=15)
     if snap is None or snap.get("depth") is None:
         raise RuntimeError("相機沒有串流或沒有深度 (未連接或任務使用中)")
+    t1 = time.perf_counter()
     r = wc.classify(snap["color"], snap["depth"], App.camw.info, LAYOUT)
-    with RunLog("classify", console=False, params={"robot": App.robw.state}) as log:
-        log.add_input(LAYOUT)
-        if App.robw.state.get("ok"):
-            log.event("tcp", pose=App.robw.state.get("pose"), flag=App.robw.state.get("flag"))
-        log.save_snapshot("frame", snap, App.camw.info)
-        log.save_json("classify", r)
-        log.finish("ok", {"kind": r.get("kind"), "scores": r.get("scores")})
-        run = os.path.basename(log.path)
-    App.slog.event("classify", run=run, kind=r.get("kind"))
+    t2 = time.perf_counter()
+    timing = {"capture_ms": round((t1 - t0) * 1000), "compute_ms": round((t2 - t1) * 1000),
+              "steps_ms": (r.get("features") or {}).get("timing_ms")}
+    log = RunLog("classify", console=False, params={"robot": App.robw.state})
+    run = os.path.basename(log.path)
+    robot = dict(App.robw.state)
+
+    def save():
+        try:
+            log.add_input(LAYOUT)
+            if robot.get("ok"):
+                log.event("tcp", pose=robot.get("pose"), flag=robot.get("flag"))
+            log.save_snapshot("frame", snap, App.camw.info)
+            log.save_json("classify", dict(r, timing=timing))
+            log.finish("ok", {"kind": r.get("kind"), "scores": r.get("scores"), "timing": timing})
+        except Exception as e:          # noqa: BLE001
+            log.finish("failed", {"reason": f"存檔失敗: {e}"})
+    threading.Thread(target=save, daemon=True).start()
+    App.slog.event("classify", run=run, kind=r.get("kind"), timing=timing)
     return {"ok": True, "run": run, "kind": r.get("kind"), "name": r.get("name"), "task": r.get("task"),
-            "reasons": r.get("reasons"), "scores": r.get("scores")}
+            "reasons": r.get("reasons"), "scores": r.get("scores"), "timing": timing}
 
 
 def take_snapshot(label=""):

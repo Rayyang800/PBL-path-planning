@@ -240,6 +240,7 @@ const FIELDS = [
   ["sec", "共通"],
   ["common.speed", "手臂速度 (1~30)", "number"],
   ["common.pen_loaded", "筆已夾好 (--pen-loaded)", "checkbox"],
+  ["common.feedback", "回授修正:用之前的筆跡自動修正這次路徑 (A / B / C 共用;關掉時筆跡仍會記錄)", "checkbox"],
   ["sec", "護貝紙整張校正"],
   ["sheet.cols", "格點 欄", "number"], ["sheet.rows", "格點 列", "number"],
   ["sheet.margin", "離 tag 內緣 (mm)", "number"], ["sheet.stroke", "十字半長 (mm)", "number"],
@@ -307,6 +308,7 @@ async function loadConfig() {
   CFG = j.config; WORKPIECES = j.workpieces; TASKS = j.tasks;
   buildForm();
   $("#smooth-toggle").checked = !!(CFG.circle || {}).smooth;
+  $("#feedback-toggle").checked = (CFG.common || {}).feedback !== false;
 }
 $("#btn-save-cfg").onclick = async () => {
   const f = readForm();
@@ -344,6 +346,17 @@ async function launchTask(task, mode) {
 }
 $$("[data-launch]").forEach(b => b.onclick = () => launchTask(b.dataset.launch, b.dataset.mode));
 
+// ---------------- 回授修正開關 (A / B / C 共用) ----------------
+$("#feedback-toggle").onchange = async e => {
+  const on = e.target.checked, f = $('#cfg-form [name="common.feedback"]');
+  if (f) f.checked = on;
+  try {
+    const j = await api("/api/config", readForm()); CFG = j.config;
+    toast(on ? "回授修正 開:描繪前用之前量到的筆跡偏差修正路徑 (筆尖偏移、圓的半徑)"
+             : "回授修正 關:照原本規劃畫 (這次的筆跡仍會量、會記錄)", 4000);
+  } catch (err) { e.target.checked = !on; toast("設定儲存失敗:" + err.message); }
+};
+
 // ---------------- 連續運動開關 (C 罐頭頂面) ----------------
 $("#smooth-toggle").onchange = async e => {
   const on = e.target.checked, f = $('#cfg-form [name="circle.smooth"]');
@@ -361,20 +374,21 @@ $("#btn-classify").onclick = async () => {
   btn.disabled = true;
   box.hidden = false;
   box.className = "classify";
-  box.innerHTML = "拍照判斷中 (約 3 秒,手臂不動)…";
+  box.innerHTML = "拍照判斷中 (約 1 秒,手臂不動)…";
   try {
     const r = await api("/api/classify", {});
     const why = (r.reasons || []).map(esc).join("<br>");
+    const tm = r.timing ? ` · 拍照 ${r.timing.capture_ms} ms + 判斷 ${r.timing.compute_ms} ms` : "";
     if (!r.kind) {
       box.classList.add("warn");
       box.innerHTML = `<b>無法判斷</b>,請自己選下面的工件。<div class="small muted">${why}</div>` +
-        `<div class="small muted">紀錄 <a href="#" data-run="${esc(r.run)}">${esc(r.run)}</a></div>`;
+        `<div class="small muted">紀錄 <a href="#" data-run="${esc(r.run)}">${esc(r.run)}</a>${tm}</div>`;
       return;
     }
     box.classList.add("ok");
     box.innerHTML = `判斷是 <b>${esc(r.name)}</b><div class="small">${why}</div>
       <div class="row"><button class="btn" id="cls-dry">預覽</button><button class="btn primary" id="cls-go">開始 ${esc(r.kind)}</button>
-      <span class="small muted">不對就直接按下面正確的工件 · 紀錄 <a href="#" data-run="${esc(r.run)}">${esc(r.run)}</a></span></div>`;
+      <span class="small muted">不對就直接按下面正確的工件 · 紀錄 <a href="#" data-run="${esc(r.run)}">${esc(r.run)}</a>${tm}</span></div>`;
     $("#cls-dry").onclick = () => launchTask(r.task, "dry");
     $("#cls-go").onclick = () => launchTask(r.task, "go");
     const tile = document.querySelector(`.work [data-launch="${r.task}"]`);

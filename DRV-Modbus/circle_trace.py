@@ -245,6 +245,15 @@ def main():
         status, res = "failed", {}
         tp, sm, stuck = None, None, False
         tilted = args.tilt_deg > 0
+        tip = None
+
+        def fb_condition():
+            """回授紀錄的種類與條件。垂直 (頂面):circle;傾斜 (底面):circle_bottom,傾角、筆長、筆尖側向位置都要一樣。"""
+            if not tilted:
+                return "circle", {"target": args.target}
+            p_ = np.asarray(tip["p"], float)
+            return "circle_bottom", {"target": args.target, "tilt_deg": float(args.tilt_deg), "pen_len": round(float(p_[2]), 1),
+                                     "tip_xy": f"{p_[0]:.1f},{p_[1]:.1f}"}
         try:
             if tilted:
                 # 動之前先用 home 一張的結果完整檢查一次,不通過就連掃描都不做
@@ -258,7 +267,8 @@ def main():
                         st_ = CalibrationStore().load_latest("pen_tip_tilt")
                         if abs(float(st_["data"]["pen_len"]) - float(tip["p"][2])) <= 1.0:
                             tip = dict(tip, p=np.r_[st_["data"]["p_xy"], tip["p"][2]], xy_source=st_.get("source_run"))
-                            print(f"  筆尖側向位置用之前 4 點反推的 {np.round(st_['data']['p_xy'], 1).tolist()} mm "
+                            how = "法蘭旋轉畫點量的" if st_["data"].get("method") == "spin" else "之前 4 點反推的"
+                            print(f"  筆尖側向位置用{how} {np.round(st_['data']['p_xy'], 1).tolist()} mm "
                                   f"({os.path.basename(str(st_.get('source_run')))});這次只碰起點一點")
                         else:
                             print(f"  之前反推筆尖時的筆長 {st_['data']['pen_len']} 和這次 {tip['p'][2]:g} 不同,不用,改碰 4 點")
@@ -327,9 +337,23 @@ def main():
             else:
                 start_deg = args.start_deg
             h_path = 0.0 if args.target == "bottom" else h_draw
-            o_pen, o_note, _ = (np.zeros(2), "已關閉", 0) if args.no_pen_offset else pen_offset.learned("circle")
+            # 回授修正 (網頁開關;--no-pen-offset = 關):筆尖 XY 偏移 + 圓的半徑。
+            # 傾斜 (底面) 的偏差含筆長、筆尖側向位置誤差,另外學,條件 (傾角、筆長、筆尖) 一樣才用
+            fb_kind, fb_cond = fb_condition()
+            if args.no_pen_offset:
+                o_pen, o_note, dr_fb, dr_note = np.zeros(2), "已關閉", 0.0, "已關閉"
+            else:
+                o_pen, o_note, _ = pen_offset.learned(fb_kind, match=fb_cond if tilted else None)
+                dr_fb, dr_note, _ = pen_offset.learned_radial(fb_kind, fb_cond)
             if np.any(o_pen != 0):
-                print(f"  筆尖偏移修正 ({o_note}):路徑移 ({-o_pen[0]:+.2f}, {-o_pen[1]:+.2f}) mm")
+                print(f"  回授修正 筆尖偏移 ({o_note}):路徑移 ({-o_pen[0]:+.2f}, {-o_pen[1]:+.2f}) mm")
+            if dr_fb != 0:
+                print(f"  回授修正 半徑 ({dr_note}):描繪半徑 {dr_fb:+.2f} mm")
+            elif args.no_pen_offset:
+                print("  回授修正:關閉 (不用之前的筆跡修正路徑;這次的筆跡仍會記錄)")
+            r_target = r_draw                                # 目標圓 (筆跡分析拿它比);描繪半徑 = 目標 + 回授修正
+            if not tilted:
+                r_draw = r_target + dr_fb
 
             def make_path(r):
                 return circle_rim.circle_path(rim["center"], r, h_path, args.step_mm, start_deg, ccw=not args.cw)
@@ -344,7 +368,11 @@ def main():
                         if args.bottom_offset is not None and args.bottom_offset < least:
                             raise tilt_plan.PlanError(f"離罐壁 {args.bottom_offset:g} mm 太近,最少要 {least:g} mm")
                         offset = args.bottom_offset or least
-                        r_draw = rim["r_outer"] + offset
+                        r_target = rim["r_outer"] + offset
+                        # 半徑回授只能往外推或往內推到「最少離罐壁」為止 (不能比分身檢查的最近距離更靠近罐壁)
+                        r_draw = rim["r_outer"] + max(offset + dr_fb, least)
+                        if abs((r_draw - r_target) - dr_fb) > 1e-6:
+                            print(f"  半徑回授 {dr_fb:+.2f} mm 會太靠近罐壁,只用 {r_draw - r_target:+.2f} mm")
                     tp.set_path(make_path(r_draw), o_pen, args.target)
                     print("  分身執行前檢查中 (可達、關節、奇異點、碰撞、每一點的中止路徑) ...")
                     precheck = tp.verify(start=list(__import__("pen_pivot").read_pose(c)) if args.go else None,
@@ -372,6 +400,8 @@ def main():
                     "start_deg": start_deg, "path_paper_xyh": path3.tolist(), "path_robot": path_robot.tolist(),
                     "z_touch": z_touch, "z_safe": z_safe, "object_home": obj, "cam_h_mm": cam_h_src,
                     "pen_offset_applied": o_pen.tolist(), "pen_offset_note": o_note,
+                    "radius_feedback_mm": r_draw - r_target, "radius_feedback_note": dr_note, "r_target": r_target,
+                    "feedback": not args.no_pen_offset, "feedback_kind": fb_kind, "feedback_cond": fb_cond,
                     "tilt_deg": args.tilt_deg, "oris": oris, "target": args.target, "bottom_offset": offset,
                     "h_path": h_path, "precheck": precheck, "smooth": sm is not None}
             log.save_json("plan", plan)
@@ -638,7 +668,8 @@ def main():
             status, res = "ok", {"points_done": done, "dz_mm": dz}
             best = None
             for before, after, name in check_pairs:
-                r_, v_ = analyze_circle(before, after, layout, K, [rim["center"][0] + 0, rim["center"][1]], r_draw, h_path + dz)
+                r_, v_ = analyze_circle(before, after, layout, K, [rim["center"][0] + 0, rim["center"][1]], r_target, h_path + dz,
+                                        corridor=8.0 + abs(r_draw - r_target))
                 r_["view"] = name
                 pose_a = scan3d.tag_pose(after, layout, K)
                 if pose_a is not None:
@@ -649,10 +680,19 @@ def main():
             best = best or r_
             log.save_json("circle_check", best)
             print("\n" + summarize_check(best))
-            if not tilted and best.get("ok") and best.get("coverage", 0) >= 0.5:    # 傾斜的誤差含筆長,不混進垂直的偏移
+            # 記錄這次的筆跡偏差 (回授開關只管「用不用」,記錄一直做);傾斜的另外記 (kind circle_bottom + 條件)
+            fb_kind, fb_cond = fb_condition()
+            cov = best.get("coverage", 0) or 0
+            if best.get("ok") and cov >= 0.5:               # 圓心:要涵蓋半圈以上,圓弧太短時圓心和半徑分不開
                 sh = best["ink_circle"]["center_shift_mm"]
-                if pen_offset.record(np.eye(2), sh, o_pen, "circle", run=log.path, extra={"coverage": best["coverage"]}):
+                if pen_offset.record(np.eye(2), sh, o_pen, fb_kind, run=log.path,
+                                     extra=dict(fb_cond if tilted else {}, coverage=cov)):
                     print(f"  回饋:筆跡圓心偏 ({sh[0]:+.2f}, {sh[1]:+.2f}) mm 已記錄,下次自動修正筆尖偏移")
+            if best.get("ok") and cov >= (0.2 if tilted else 0.3) and best.get("radial_bias_mm") is not None:
+                if pen_offset.record_radial(best["radial_bias_mm"], r_draw - r_target, fb_kind, fb_cond, run=log.path,
+                                            extra={"coverage": cov}):
+                    e_ = best["radial_bias_mm"] - (r_draw - r_target)
+                    print(f"  回饋:筆跡整圈{'往外' if e_ > 0 else '往內'} {abs(e_):.2f} mm (沒修正時) 已記錄,下次自動修正描繪半徑")
             res.update({k_: best.get(k_) for k_ in ("mean_abs_dev_mm", "p90_abs_dev_mm", "max_abs_dev_mm", "radial_bias_mm",
                                                     "coverage")}, check_view=best.get("view"))
         except StopIteration:
