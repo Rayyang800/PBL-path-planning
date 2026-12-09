@@ -54,7 +54,7 @@ DEFAULT_CONFIG = {
     "circle": {"views": 1, "inset": 2.5, "approach": 5.0, "press": 0.0, "step_mm": 8.0, "cw": False, "tilt_deg": 0.0,
                "bottom_tilt": 15.0, "bottom_offset": 0.0, "smooth": False, "smooth_speed": 5.0, "retouch": False},
     "pivot": {"tilt": 12.0, "guess_len": 260.0, "approach": 40.0, "pen_len": 0.0},
-    "dial": {"cols": 3, "rows": 3, "hop": 15.0, "invert": False, "tilt": 15.0, "n_dir": 8, "circle_r": 45.0},
+    "dial": {"cols": 3, "rows": 3, "hop": 15.0, "invert": False, "tilt": 15.0, "n_dir": 8, "circle_r": 45.0, "run_tilts": "8,15", "inward": 0.0},
     "ridge": {"views": 5, "approach": 5.0, "press": 0.0, "step_mm": 2.0, "end_margin": 8.0, "reverse": False, "segmented": False},
     "scan": {"cam_h": 380.0, "radius": 60.0, "n_ring": 8, "clearance": 40.0, "obj_h": 0.0,
              "tilts": "25,40", "n_tilt": 10, "view_dist": 290.0},
@@ -554,6 +554,12 @@ def task_registry(cfg):
         "dial_circle": {"label": "千分表走底圓 (驗證,不放罐頭)", "script": "dial_tilt.py", "uses_camera": False, "moves": True,
                         "build": pen_len_args(lambda m: ["--tilt", str(float(dl.get("tilt", 15.0))), "--n-dir", str(int(dl.get("n_dir", 8))),
                                                          "--circle", str(float(dl.get("circle_r", 45.0))),
+                                                         "--speed", str(min(15, int(cm.get("speed", 10))))]
+                                                        + (["--go"] if m == "go" else []))},
+        "dial_bottom": {"label": "千分表走底圓 (上次罐頭位置,罐頭放著)", "script": "dial_tilt.py", "uses_camera": False, "moves": True,
+                        "build": pen_len_args(lambda m: ["--tilts", str(dl.get("run_tilts") or "8,15").replace(" ", ""),
+                                                         "--n-dir", str(int(dl.get("n_dir", 8))), "--center-run", "latest", "--can",
+                                                         "--inward", str(float(dl.get("inward") or 0.0)),
                                                          "--speed", str(min(15, int(cm.get("speed", 10))))]
                                                         + (["--go"] if m == "go" else []))},
         "pen_pivot": {"label": "筆尖 3D 校正 (傾斜描繪用)", "script": "pen_pivot.py", "uses_camera": False, "moves": True,

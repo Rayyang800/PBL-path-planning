@@ -1,0 +1,27 @@
+{
+  "schema": 2,
+  "name": "pen_tip_tilt",
+  "created": "2026-12-09T18:28:41+08:00",
+  "source_run": "C:\\Users\\ray20\\Desktop\\Delta_Arm\\DRV-Modbus\\runs\\20261209-181517_circle_trace",
+  "supersedes": "20261209-180634.json",
+  "notes": "12-09 千分表筆尖位置 + 這支筆底圓筆跡圓心偏差修正;筆長由 270 改 279",
+  "data": {
+    "p_xy": [
+      -52.73721232415564,
+      50.2248423334724
+    ],
+    "pen_len": 279.0,
+    "method": "dial+ink",
+    "tilt_deg": 15.0,
+    "from_dial": [
+      -52.02371365240339,
+      52.52179745835606
+    ],
+    "ink_center_shift_mm": [
+      0.003775096371583686,
+      -2.3369238478082934
+    ],
+    "ink_radial_bias_mm": -2.8387185769035734,
+    "pen_len_note": "千分表三次 c=0.30~0.32 -> 筆長少算 ~9 mm;底圓筆跡往內 2.84 mm -> ~11 mm;取 279"
+  }
+}

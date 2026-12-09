@@ -205,6 +205,9 @@
       <div class="task-row"><div><b>千分表走底圓 (驗證,紙上不放罐頭)</b><div class="muted small">千分表沿半徑 45 mm 的圓走一圈,每一點的傾斜方向和畫罐頭底面一樣 (工具上端往外倒),停好輸入讀數 → 直接看畫底面時一圈的高度起伏。尖端位置用最新一次千分表量的值</div></div>
         <div class="row"><button class="btn" data-launch="dial_circle" data-mode="dry">預覽</button>
           <button class="btn primary" data-launch="dial_circle" data-mode="go">執行</button></div></div>
+      <div class="task-row"><div><b>千分表走底圓:上次罐頭位置 (罐頭放著)</b><div class="muted small">圓心、半徑用最新一次罐頭底面描繪的,半徑可設定「再往圓心靠多少 mm」。罐頭留在原位:垂直量測點在罐外、點和點之間抬到罐頂以上,執行前檢查千分表測桿離罐壁 (要 >= 3 mm,不夠會拒絕)。預設兩個傾角 (8°、15°) 各走 8 點 → 同時量出尖端側向位置、尖端長度誤差、手臂本身偏差</div></div>
+        <div class="row"><button class="btn" data-launch="dial_bottom" data-mode="dry">預覽</button>
+          <button class="btn primary" data-launch="dial_bottom" data-mode="go">執行</button></div></div>
       <div class="task-row"><div><b>快速校正</b><div class="muted small">工件上 ±step,旋轉+平移</div></div>
         <div class="row"><button class="btn" data-launch="quick_calib" data-mode="dry">dry-run</button>
           <button class="btn primary" data-launch="quick_calib" data-mode="go">執行</button></div></div>
