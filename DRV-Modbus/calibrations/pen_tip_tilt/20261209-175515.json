@@ -1,0 +1,21 @@
+{
+  "schema": 2,
+  "name": "pen_tip_tilt",
+  "created": "2026-12-09T17:55:15+08:00",
+  "source_run": "C:\\Users\\ray20\\Desktop\\Delta_Arm\\DRV-Modbus\\runs\\20261209-174534_dial_tilt",
+  "supersedes": "20261209-173929.json",
+  "notes": "千分表傾斜量的尖端側向位置 (千分表和筆夾同一個位置);換筆 / 重新夾筆後要重做",
+  "data": {
+    "p_xy": [
+      -52.19221213142738,
+      52.374097527526416
+    ],
+    "pen_len": 270.0,
+    "method": "dial",
+    "tilt_deg": 15.0,
+    "resid_mm": 0.051873569106116915,
+    "loo_max_mm": 0.16246167675935796,
+    "c_mm": 0.3006994126517456,
+    "n_points": 8
+  }
+}

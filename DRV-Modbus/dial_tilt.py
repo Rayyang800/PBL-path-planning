@@ -27,6 +27,11 @@
   python dial_tilt.py --pen-len 270                 # dry-run:印出每個方向的姿態 (不連手臂)
   python dial_tilt.py --pen-len 270 --go
   python dial_tilt.py --analyze runs\\<id>
+  python dial_tilt.py --pen-len 270 --circle 45 --go   # 走底圓:尖端沿半徑 45 mm 的圓,傾斜方向和畫底面一樣 (紙上不放罐頭)
+
+--circle R (12-09):驗證用。每一點尖端在 中央 + R·(cosθ, sinθ),工具上端往外倒 θ 方向 (尖端朝圓心,和罐頭底面描繪一樣)。
+  讀數直接就是「畫底面時這一點的高度誤差」;一樣解 δp (傾斜方向一樣分布在 360°)。尖端初值預設用最新一次千分表量的值
+  (calibrations/dial_tilt),量對了一圈讀數應該幾乎一樣。
 
 輸入讀數時:數字 = 讀數 (mm) / d = 再往下 1 mm (沒碰到時) / u = 往上 1 mm / r = 重讀 / s = 跳過 / q = 結束
 按鍵:Ctrl+C = 停止 -> 垂直抬起、轉回垂直、回 home;移動中 空白/Esc/p = 停止並選單
@@ -162,6 +167,9 @@ def main():
     ap.add_argument("--settle", type=float, default=0.8)
     ap.add_argument("--start-above", type=float, default=80.0, help="人工下降從筆尖接觸高度上方幾 mm 開始")
     ap.add_argument("--z-floor", type=float, default=None)
+    ap.add_argument("--circle", type=float, default=0.0, help="走底圓驗證:尖端沿這個半徑 (mm) 的圓,0 = 原地傾斜")
+    ap.add_argument("--p-from", choices=["auto", "dial", "pen"], default="auto",
+                    help="尖端側向位置初值:dial = 最新千分表結果、pen = 存的筆尖;auto = 走底圓時用 dial,否則 pen")
     ap.add_argument("--label", default="")
     ap.add_argument("--analyze", help="重新分析 runs\\<id>")
     args = ap.parse_args()
@@ -177,6 +185,8 @@ def main():
         sys.exit("--hop 需在 10~40 mm")
     if not 200 <= args.pen_len <= 320:
         sys.exit("--pen-len 不合理 (200~320 mm)")
+    if args.circle and not 20 <= args.circle <= 60:
+        sys.exit("--circle 需在 20~60 mm (0 = 原地)")
 
     import warp_pick as wp
     from pen_calibrate import LAYOUT, safe_region
@@ -198,15 +208,25 @@ def main():
     T_xy = A @ np.array([(x0_ + x1_) / 2, (y0_ + y1_) / 2]) + t
     prev = previous_tip()
     p_xy0 = list(prev["p_xy"]) if prev and prev.get("p_xy") else GUESS_XY
+    p_src = "目前存的筆尖" if prev else "預設"
+    use_dial = args.p_from == "dial" or (args.p_from == "auto" and args.circle > 0)
+    if use_dial:
+        try:
+            dl_ = CalibrationStore().load_latest(NAME)["data"]
+            p_xy0, p_src = list(dl_["p_xy"]), "最新千分表量的"
+        except FileNotFoundError:
+            if args.p_from == "dial":
+                sys.exit("還沒有千分表的紀錄 (calibrations/dial_tilt)")
     azs = [float(a) for a in np.arange(args.n_dir) * 360.0 / args.n_dir]
     Rs = [tilt_R(R0, a, args.tilt) for a in azs]
     import twin_check
     oris = [twin_check.ori_of(R, near=ori0) for R in Rs]
     print(f"護貝紙校正:筆尖接觸 z {z_touch_pen:.2f};量測點 紙中央 -> 手臂 ({T_xy[0]:.1f}, {T_xy[1]:.1f})")
-    print(f"尖端側向位置初值 ({p_xy0[0]:+.1f}, {p_xy0[1]:+.1f}) ({'目前存的筆尖' if prev else '預設'});筆長 {args.pen_len:g} (尺量)")
-    print(f"傾斜 {args.tilt:g}°,{args.n_dir} 個方向:")
+    print(f"尖端側向位置初值 ({p_xy0[0]:+.2f}, {p_xy0[1]:+.2f}) ({p_src});筆長 {args.pen_len:g} (尺量)")
+    print(f"傾斜 {args.tilt:g}°,{args.n_dir} 個方向" + (f",走底圓:尖端在半徑 {args.circle:g} mm 的圓上 (工具上端往外倒)" if args.circle else "") + ":")
     for a, o in zip(azs, oris):
-        print(f"  {a:5.0f}°:姿態 ({o[0]:.1f}, {o[1]:.1f}, {o[2]:.1f})")
+        off = f"  尖端 +({args.circle * np.cos(np.radians(a)):+.1f}, {args.circle * np.sin(np.radians(a)):+.1f}) mm" if args.circle else ""
+        print(f"  {a:5.0f}°:姿態 ({o[0]:.1f}, {o[1]:.1f}, {o[2]:.1f}){off}")
     if not args.go:
         print("\n(dry-run) 沒有移動手臂。加 --go 執行 (紙上不要放工件,夾爪夾千分表、測桿朝下)")
         return
@@ -232,7 +252,8 @@ def main():
         sys.exit("旗標不是 1,請先在教導器清除警報")
 
     plan = {"pen_paper_run": cal.get("source_run"), "z_touch_pen": z_touch_pen, "pen_len": args.pen_len, "tilt": args.tilt,
-            "ori0": ori0, "T_xy": T_xy.tolist(), "p_guess": None, "obs": [], "s0": [], "z_meas": None}
+            "ori0": ori0, "T_xy": T_xy.tolist(), "p_guess": None, "obs": [], "s0": [], "z_meas": None,
+            "circle": args.circle, "p_src": p_src}
     with RunLog("dial_tilt", label=args.label, params=dict(vars(args), z_safe=z_safe, z_floor=z_floor)) as log:
         log.event("tcp", pose=tcp, flag=flag)
         arm = Arm(c, log, ori0, args.speed)
@@ -285,7 +306,8 @@ def main():
             log.save_json("result", res)
             if res.get("ok"):
                 p = (np.asarray(plan["p_guess"][:2]) + res["dp_xy"]).tolist()
-                CalibrationStore().save(NAME, dict(res, p_xy=p, p_z=plan["p_guess"][2], tilt=args.tilt, pen_len=args.pen_len),
+                CalibrationStore().save(NAME, dict(res, p_xy=p, p_z=plan["p_guess"][2], tilt=args.tilt, pen_len=args.pen_len,
+                                                   circle=args.circle),
                                         source_run=log.path, notes="千分表傾斜量的尖端側向位置 (千分表測頭)")
                 if res["rms_mm"] < 0.1 and res["loo_max_mm"] < 1.0:
                     a = ask("\n千分表和筆夾在夾爪「同一個位置」嗎?是的話把這個 XY 存成筆尖側向位置 (罐頭底面用) (y/N) ")
@@ -305,7 +327,9 @@ def main():
             x, y = map(float, T_xy)
             ask("\n確認紙上沒有工件、手放急停旁後按 Enter:移到紙中央上方安全高度 ")
             arm.move(x, y, z_safe, mov=send.MovP)
-            if not args.loaded:
+            # 12-09:預設當作千分表已經夾好 (直接張開夾爪的話,夾著的千分表會掉下去);要換才輸入 o
+            if not args.loaded and ask("千分表已經夾在夾爪上了嗎? Enter = 已夾好 / o = 張開夾爪重新放 > ").strip().lower() == "o":
+                ask("要張開夾爪了:請先用手扶住千分表,好了按 Enter ")
                 arm.grip(close=False)
                 ask("把千分表放進夾爪 (測桿朝下、垂直;夾的位置盡量和筆一樣),扶好後按 Enter ")
                 for s in (3, 2, 1):
@@ -364,15 +388,17 @@ def main():
             k = 0
             while k < len(Rs):
                 try:
-                    state["X_up"] = X0 + [0, 0, args.hop]
-                    move_R(R0, state["X_up"])                 # 垂直抬起
+                    Xk = X0 + args.circle * np.array([np.cos(np.radians(azs[k])), np.sin(np.radians(azs[k])), 0.0])
+                    move_R(R0, state["X_up"] if state["X_up"] is not None else X0 + [0, 0, args.hop])   # 垂直抬起
+                    state["X_up"] = Xk + [0, 0, args.hop]
+                    move_R(R0, state["X_up"])                 # 垂直平移到這一點上方
                     rotate_to(Rs[k])
                     if first:
                         ask(f"  第一個傾斜姿態 ({azs[k]:.0f}°):看表身 / 夾爪最低處離紙有沒有超過 {args.hop + 5:g} mm,"
                             f"有就按 Enter 下降 (不夠請按 Ctrl+C) ")
                         first = False
                     dz = 0.0
-                    move_R(Rs[k], X0, speed=max(1, min(args.speed, 8)))
+                    move_R(Rs[k], Xk, speed=max(1, min(args.speed, 8)))
                     while True:
                         r_ = read_here(f"{azs[k]:.0f}° 傾斜")
                         if r_ in ("d", "u"):
@@ -381,13 +407,16 @@ def main():
                                 print(f"    微調超過 ±{ADJ_MAX:g} mm,請檢查 (s 跳過)")
                                 continue
                             dz = nd
-                            move_R(Rs[k], X0 - [0, 0, dz], speed=max(1, min(args.speed, 8)))
+                            move_R(Rs[k], Xk - [0, 0, dz], speed=max(1, min(args.speed, 8)))
                             continue
                         break
-                    if r_ == "r":
+                    if r_ == "r":                              # 重讀:先垂直抬起、轉回垂直,再重來一次
+                        move_R(Rs[k], state["X_up"])
+                        rotate_to(R0)
                         continue
                     plan["obs"].append({"az": azs[k], "tilt": args.tilt, "R": Rs[k].tolist(), "ori": oris[k],
-                                        "s": None if r_ == "s" else r_, "s0": plan["s0"][0], "dz": dz})
+                                        "s": None if r_ == "s" else r_, "s0": plan["s0"][0], "dz": dz,
+                                        "tip": Xk.tolist()})
                     log.event("reading", az=azs[k], s=plan["obs"][-1]["s"], dz=dz)
                     save_plan()
                     move_R(Rs[k], state["X_up"])               # 垂直抬起
@@ -413,6 +442,7 @@ def main():
                     continue
                 k += 1
             # 最後垂直再量一次 (漂移)
+            move_R(R0, state["X_up"])
             state["X_up"] = X0 + [0, 0, args.hop]
             move_R(R0, state["X_up"])
             move_R(R0, X0, speed=max(1, min(args.speed, 8)))

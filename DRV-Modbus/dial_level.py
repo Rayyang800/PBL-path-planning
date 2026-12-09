@@ -293,7 +293,9 @@ def main():
             x, y = plan["points"][0]["robot_xy"]
             ask("\n確認紙上沒有工件、手放急停旁後按 Enter:移到第 1 點上方安全高度 ")
             arm.move(x, y, z_safe, mov=send.MovP)
-            if not args.loaded:
+            # 12-09:預設當作千分表已經夾好 (直接張開夾爪的話,夾著的千分表會掉下去);要換才輸入 o
+            if not args.loaded and ask("千分表已經夾在夾爪上了嗎? Enter = 已夾好 / o = 張開夾爪重新放 > ").strip().lower() == "o":
+                ask("要張開夾爪了:請先用手扶住千分表,好了按 Enter ")
                 arm.grip(close=False)
                 ask("把千分表放進夾爪 (測桿朝下、垂直),扶好後按 Enter ")
                 for s in (3, 2, 1):
