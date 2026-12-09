@@ -54,6 +54,7 @@ DEFAULT_CONFIG = {
     "circle": {"views": 1, "inset": 2.5, "approach": 5.0, "press": 0.0, "step_mm": 8.0, "cw": False, "tilt_deg": 0.0,
                "bottom_tilt": 15.0, "bottom_offset": 0.0, "smooth": False, "smooth_speed": 5.0, "retouch": False},
     "pivot": {"tilt": 12.0, "guess_len": 260.0, "approach": 40.0, "pen_len": 0.0},
+    "dial": {"cols": 3, "rows": 3, "hop": 15.0, "invert": False},
     "ridge": {"views": 5, "approach": 5.0, "press": 0.0, "step_mm": 2.0, "end_margin": 8.0, "reverse": False, "segmented": False},
     "scan": {"cam_h": 380.0, "radius": 60.0, "n_ring": 8, "clearance": 40.0, "obj_h": 0.0,
              "tilts": "25,40", "n_tilt": 10, "view_dist": 290.0},
@@ -473,6 +474,7 @@ def task_registry(cfg):
     sc = cfg.get("scan", DEFAULT_CONFIG["scan"])
     rg = cfg.get("ridge", DEFAULT_CONFIG["ridge"])
     cc = cfg.get("circle", DEFAULT_CONFIG["circle"])
+    dl = cfg.get("dial", DEFAULT_CONFIG["dial"])
 
     def verify(mode):
         a = ["--target", str(vf.get("target") or "auto"), "--radius", str(vf.get("radius", 8.0)),
@@ -532,6 +534,11 @@ def task_registry(cfg):
                           "build": lambda m: circle(m, "bottom", float(cc.get("bottom_tilt") or 15.0))},
         "pen_spin": {"label": "筆尖側向校正 (法蘭旋轉畫點)", "script": "pen_spin_calib.py", "uses_camera": True, "moves": True,
                      "build": pen_spin},
+        "dial_level": {"label": "紙面水平量測 (千分表)", "script": "dial_level.py", "uses_camera": False, "moves": True,
+                       "build": lambda m: ["--grid", str(int(dl.get("cols", 3))), str(int(dl.get("rows", 3))),
+                                           "--hop", str(float(dl.get("hop", 15.0))),
+                                           "--speed", str(min(15, int(cm.get("speed", 10))))]
+                                          + (["--invert"] if dl.get("invert") else []) + (["--go"] if m == "go" else [])},
         "pen_pivot": {"label": "筆尖 3D 校正 (傾斜描繪用)", "script": "pen_pivot.py", "uses_camera": False, "moves": True,
                       "build": lambda m: ["--tilt", str(cfg.get("pivot", {}).get("tilt", 12.0)),
                                           "--guess-len", str(cfg.get("pivot", {}).get("guess_len", 260.0)),

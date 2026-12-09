@@ -1,0 +1,21 @@
+{
+  "schema": 2,
+  "name": "pen_xy_offset",
+  "created": "2026-12-09T14:49:02+08:00",
+  "source_run": "C:\\Users\\ray20\\Desktop\\Delta_Arm\\DRV-Modbus\\runs\\20261209-144622_seam_trace",
+  "supersedes": "20261209-144323.json",
+  "notes": "筆跡回饋分析自動記錄",
+  "data": {
+    "n": [
+      [
+        -0.9997158404835056,
+        0.023837749188168094
+      ]
+    ],
+    "b": [
+      -1.2300396125250292
+    ],
+    "kind": "seam",
+    "coverage": 0.9795918367346939
+  }
+}

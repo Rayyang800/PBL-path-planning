@@ -245,7 +245,7 @@ def main():
     from pymodbus.client import ModbusTcpClient
     import warp_pick as wp
     from drv_modbus import send, request
-    from pen_calibrate import Arm, Paused, ask, grab, LAST_GRAB, LAYOUT, MAX_SPEED, safe_region, small_cross
+    from pen_calibrate import Arm, MOVE_ERRORS, Paused, ask, grab, LAST_GRAB, LAYOUT, MAX_SPEED, safe_region, small_cross
     from pen_quick_calib import Quit, probe_with_nudge, point_menu
     if not 1 <= args.speed <= MAX_SPEED:
         sys.exit(f"速度需在 1~{MAX_SPEED}")
@@ -398,7 +398,7 @@ def main():
                 k += 1
             arm.lift_to(z_safe)
             arm.move(*home[:3], mov=send.MovP, ori=home[3:])
-        except (Quit, Paused, KeyboardInterrupt) as e:
+        except (Quit, Paused, KeyboardInterrupt) + MOVE_ERRORS as e:
             print("\n結束:", e, "-> 垂直抬起回 home")
             try:
                 arm.lift_to(z_safe)
@@ -407,7 +407,7 @@ def main():
                     grab()
                     log.save_snapshot("home_after", LAST_GRAB["snap"], LAST_GRAB["info"])
                     print("已拍下目前的十字,可用 python pen_spin_calib.py --analyze", log.path)
-            except (Paused, KeyboardInterrupt):
+            except (Paused, KeyboardInterrupt) + MOVE_ERRORS:
                 print("已停止,手臂停在目前位置 (之後用 python go_home.py)")
             save_plan()
             log.finish("aborted", {"reason": str(e), "points_done": len(points)})

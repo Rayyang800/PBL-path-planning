@@ -1,0 +1,14 @@
+{
+  "schema": 2,
+  "name": "ridge_height_gain",
+  "created": "2026-12-09T15:09:53+08:00",
+  "source_run": "C:\\Users\\ray20\\Desktop\\Delta_Arm\\DRV-Modbus\\runs\\20261209-150913_ridge_trace",
+  "supersedes": "20261209-150721.json",
+  "notes": "ridge_trace 人工確認接觸",
+  "data": {
+    "gain": 1.1290100323710688,
+    "h_contact_mm": 32.720171070210654,
+    "h_apex_raw_mm": 28.981293462462872,
+    "cam_h_mm": 382.2425717141452
+  }
+}

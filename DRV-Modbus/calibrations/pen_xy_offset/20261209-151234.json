@@ -1,0 +1,21 @@
+{
+  "schema": 2,
+  "name": "pen_xy_offset",
+  "created": "2026-12-09T15:12:34+08:00",
+  "source_run": "C:\\Users\\ray20\\Desktop\\Delta_Arm\\DRV-Modbus\\runs\\20261209-151059_ridge_trace",
+  "supersedes": "20261209-150751.json",
+  "notes": "筆跡回饋分析自動記錄",
+  "data": {
+    "n": [
+      [
+        -0.9999351681172921,
+        0.011386815280958133
+      ]
+    ],
+    "b": [
+      -1.4025730531451106
+    ],
+    "kind": "ridge",
+    "coverage": 0.7551020408163265
+  }
+}

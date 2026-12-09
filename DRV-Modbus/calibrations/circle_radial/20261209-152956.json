@@ -1,0 +1,14 @@
+{
+  "schema": 2,
+  "name": "circle_radial",
+  "created": "2026-12-09T15:29:56+08:00",
+  "source_run": "C:\\Users\\ray20\\Desktop\\Delta_Arm\\DRV-Modbus\\runs\\20261209-152719_circle_trace",
+  "supersedes": "20261209-152040.json",
+  "notes": "筆跡回饋:圓的徑向偏差 (沒修正時);下次描繪半徑 -= 中位數",
+  "data": {
+    "e": -0.5936889249419659,
+    "kind": "circle",
+    "target": "rim",
+    "coverage": 1.0
+  }
+}

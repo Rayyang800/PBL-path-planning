@@ -27,6 +27,32 @@ NAME = "pen_xy_offset"
 RADIAL = "circle_radial"
 MAX_ABS = 3.0          # 超過 3 mm 的修正不信 (可能是目標本身找錯)
 MAX_RADIAL = 5.0       # 半徑修正上限 (mm)
+BASE_CALIB = "pen_paper"   # 12-09:回饋只用這個校正「最新一版之後」的紀錄
+
+
+def _since():
+    """最新筆尖-紙面校正的時間 (ISO 字串);沒有就 None。
+    12-09 實測:今天 05:48 重做筆尖校正後,縫合兩次都偏 +1.5 / +2.1 mm,但回饋把 11-25 (舊校正) 的紀錄一起平均,
+    只修了 0.05 mm。重新校正後舊紀錄量的是另一組誤差,不能混用。"""
+    try:
+        return CalibrationStore().load_latest(BASE_CALIB).get("created")
+    except (OSError, ValueError, FileNotFoundError):
+        return None
+
+
+def _iter_records(name):
+    """新到舊,只回傳最新筆尖校正之後的紀錄 data。"""
+    since = _since()
+    for p_ in reversed(CalibrationStore().history(name)):
+        try:
+            with open(p_, encoding="utf-8") as f:
+                rec = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if since and str(rec.get("created", "")) < since:
+            break                              # history 依時間排序,再往前都更舊
+        if "data" in rec:
+            yield rec["data"]
 
 
 def _matches(d, match):
@@ -58,14 +84,8 @@ def learned(kind=None, n_last=8, match=None):
     kind:只用同一種工件的紀錄 ("ridge" / "seam" / "circle")。11-25:同一個紙面方向上,縫合的偏差是 -1.1 mm、
     脊線是 +0.9 mm,方向相反 -> 不是單純的筆尖偏移,而是每種工件各自的系統偏差 (量測基準不同);
     混在一起平均時,脊線學到的修正把縫合多推了約 0.9 mm。"""
-    st = CalibrationStore()
     N, B, k = [], [], 0
-    for p_ in reversed(st.history(NAME)):
-        try:
-            with open(p_, encoding="utf-8") as f:
-                d = json.load(f)["data"]
-        except (OSError, ValueError, KeyError):
-            continue
+    for d in _iter_records(NAME):
         if kind is not None and d.get("kind") != kind:
             continue
         if not _matches(d, match):
@@ -76,7 +96,7 @@ def learned(kind=None, n_last=8, match=None):
         if k >= n_last:
             break
     if not N:
-        return np.zeros(2), "沒有這種工件的回饋紀錄,不修正", 0
+        return np.zeros(2), "最新筆尖校正之後還沒有這種工件的回饋紀錄,不修正", 0
     N, B = np.array(N), np.array(B)
     # rcond 0.3:只有一個方向有資料時 (直線工件),另一個方向的奇異值很小,直接當 0,
     # 只沿有資料的方向修正;不然 n 的微小分量會把另一個方向放大成好幾 mm
@@ -106,21 +126,15 @@ def record_radial(measured, applied, kind, cond=None, run=None, extra=None):
 
 def learned_radial(kind, cond=None, n_last=5):
     """回傳 (半徑修正 dr, 說明, 筆數)。dr 要加到描繪半徑上 (= -最近幾筆 e 的中位數)。"""
-    st = CalibrationStore()
     es = []
-    for p_ in reversed(st.history(RADIAL)):
-        try:
-            with open(p_, encoding="utf-8") as f:
-                d = json.load(f)["data"]
-        except (OSError, ValueError, KeyError):
-            continue
+    for d in _iter_records(RADIAL):
         if d.get("kind") != kind or not _matches(d, cond):
             continue
         es.append(float(d["e"]))
         if len(es) >= n_last:
             break
     if not es:
-        return 0.0, "沒有條件相同的半徑回饋紀錄,不修正", 0
+        return 0.0, "最新筆尖校正之後沒有條件相同的半徑回饋紀錄,不修正", 0
     dr = -float(np.median(es))
     if abs(dr) > MAX_RADIAL:
         return 0.0, "半徑回饋太大,不修正", len(es)
