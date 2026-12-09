@@ -54,7 +54,7 @@ DEFAULT_CONFIG = {
     "circle": {"views": 1, "inset": 2.5, "approach": 5.0, "press": 0.0, "step_mm": 8.0, "cw": False, "tilt_deg": 0.0,
                "bottom_tilt": 15.0, "bottom_offset": 0.0, "smooth": False, "smooth_speed": 5.0, "retouch": False},
     "pivot": {"tilt": 12.0, "guess_len": 260.0, "approach": 40.0, "pen_len": 0.0},
-    "dial": {"cols": 3, "rows": 3, "hop": 15.0, "invert": False},
+    "dial": {"cols": 3, "rows": 3, "hop": 15.0, "invert": False, "tilt": 15.0, "n_dir": 8},
     "ridge": {"views": 5, "approach": 5.0, "press": 0.0, "step_mm": 2.0, "end_margin": 8.0, "reverse": False, "segmented": False},
     "scan": {"cam_h": 380.0, "radius": 60.0, "n_ring": 8, "clearance": 40.0, "obj_h": 0.0,
              "tilts": "25,40", "n_tilt": 10, "view_dist": 290.0},
@@ -494,6 +494,14 @@ def task_registry(cfg):
         a += ["--smooth", "--smooth-speed", str(float(cc.get("smooth_speed") or 5.0))] if cc.get("smooth") else []
         return a + nofb + (["--go"] if mode == "go" else [])
 
+    def pen_len_args(f):
+        def b(mode):
+            pen_len = cfg.get("pivot", {}).get("pen_len")
+            if not pen_len:
+                raise ValueError("先在設定填「尺量筆長」(法蘭面到筆尖 mm)")
+            return ["--pen-len", str(pen_len)] + f(mode)
+        return b
+
     def pen_spin(mode):
         pen_len = cfg.get("pivot", {}).get("pen_len")
         if not pen_len:
@@ -539,6 +547,10 @@ def task_registry(cfg):
                                            "--hop", str(float(dl.get("hop", 15.0))),
                                            "--speed", str(min(15, int(cm.get("speed", 10))))]
                                           + (["--invert"] if dl.get("invert") else []) + (["--go"] if m == "go" else [])},
+        "dial_tilt": {"label": "傾斜尖端校正 (千分表)", "script": "dial_tilt.py", "uses_camera": False, "moves": True,
+                      "build": pen_len_args(lambda m: ["--tilt", str(float(dl.get("tilt", 15.0))), "--n-dir", str(int(dl.get("n_dir", 8))),
+                                                       "--speed", str(min(15, int(cm.get("speed", 10))))]
+                                                      + (["--go"] if m == "go" else []))},
         "pen_pivot": {"label": "筆尖 3D 校正 (傾斜描繪用)", "script": "pen_pivot.py", "uses_camera": False, "moves": True,
                       "build": lambda m: ["--tilt", str(cfg.get("pivot", {}).get("tilt", 12.0)),
                                           "--guess-len", str(cfg.get("pivot", {}).get("guess_len", 260.0)),

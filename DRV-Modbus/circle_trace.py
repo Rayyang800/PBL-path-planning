@@ -125,6 +125,19 @@ def summarize_check(r):
             f"涵蓋 {r['coverage'] * 100:.0f}%")
 
 
+RIM_CONTACT = "rim_contact"     # 12-09:真的畫得出來 (涵蓋 >= 80%) 的接觸高度
+
+
+def learned_rim_height(h_depth, tol=3.0, n_last=5):
+    """最新筆尖校正之後、畫得出來的捲邊接觸高度 (相對紙面接觸 z)。
+    12-09 實測:紙面 (千分表) 整張高低差 0.24 mm,但深度估的捲邊高度換位置會差 1.1 mm (紙右邊估 45.65,
+    其他位置 44.4~44.6),按估計高度 c 時筆離捲邊 1 mm -> 整圈沒墨水。同一個罐頭的接觸高度很穩,所以優先用它。
+    只用和這次深度估計差 tol mm 以內的紀錄 (換了不同高度的罐頭就不用)。回傳 (高度, 筆數) 或 (None, 0)。"""
+    hs = [float(d["h_contact_mm"]) for d in pen_offset._iter_records(RIM_CONTACT)
+          if abs(float(d.get("h_contact_mm", 1e9)) - h_depth) < tol][:n_last]
+    return (float(np.median(hs)), len(hs)) if hs else (None, 0)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--go", action="store_true")
@@ -139,6 +152,7 @@ def main():
     ap.add_argument("--step-mm", type=float, default=8.0,
                     help="圓周上每幾 mm 一點 (8 mm 在半徑 37 mm 時弦高 0.2 mm;每段手臂要約 2 秒加減速,段數越少越快)")
     ap.add_argument("--no-color", action="store_true", help="不用彩色邊緣修正圓心 (只用深度)")
+    ap.add_argument("--no-rim-history", action="store_true", help="捲邊高度只用深度估計 (不用之前畫得出來的接觸高度)")
     ap.add_argument("--no-pen-offset", action="store_true", help="不套用筆跡回饋學到的筆尖偏移")
     ap.add_argument("--target", choices=["rim", "bottom"], default="rim", help="rim = 頂面捲邊;bottom = 底面外圍 (紙上)")
     ap.add_argument("--tilt-deg", type=float, default=None,
@@ -245,6 +259,7 @@ def main():
         status, res = "failed", {}
         tp, sm, stuck = None, None, False
         tilted = args.tilt_deg > 0
+        pending_contact, h_depth_est = None, None
         tip = None
 
         def fb_condition():
@@ -267,7 +282,7 @@ def main():
                         st_ = CalibrationStore().load_latest("pen_tip_tilt")
                         if abs(float(st_["data"]["pen_len"]) - float(tip["p"][2])) <= 1.0:
                             tip = dict(tip, p=np.r_[st_["data"]["p_xy"], tip["p"][2]], xy_source=st_.get("source_run"))
-                            how = "法蘭旋轉畫點量的" if st_["data"].get("method") == "spin" else "之前 4 點反推的"
+                            how = {"spin": "法蘭旋轉畫點量的", "dial": "千分表傾斜量的"}.get(st_["data"].get("method"), "之前 4 點反推的")
                             print(f"  筆尖側向位置用{how} {np.round(st_['data']['p_xy'], 1).tolist()} mm "
                                   f"({os.path.basename(str(st_.get('source_run')))});這次只碰起點一點")
                         else:
@@ -313,6 +328,13 @@ def main():
             cam_h_src = float(-pose_src["C"][2])
             gain, gain_src = height_gain(cam_h_src, args.height_gain)
             h_draw = rim["h_rim_mm"] * gain
+            h_depth_est = h_draw
+            if args.target == "rim" and not args.no_rim_history:
+                h_hist, n_hist = learned_rim_height(h_depth_est)
+                if h_hist is not None:
+                    h_draw = h_hist
+                    print(f"  捲邊高度用之前 {n_hist} 次畫得出來的接觸高度 {h_hist:.2f} mm (深度估 {h_depth_est:.2f},"
+                          f"差 {h_depth_est - h_hist:+.2f} mm;紙面已確認水平)")
             # 圓心 / 半徑用彩色邊緣修正 (深度在邊緣有一側偏,11-18 罐頭圓心偏 ~2 mm 造成偏心)
             if not args.no_color:
                 rcol = circle_rim.refine_with_color(img_src, pose_src, K, rim["center"], rim["r_outer"], h_draw)
@@ -327,7 +349,7 @@ def main():
             r_draw = rim["r_outer"] - args.inset
             print(f"\n[{src}] 圓心 ({rim['center'][0]:.1f}, {rim['center'][1]:.1f})、外緣半徑 {rim['r_outer']:.1f} mm "
                   f"(擬合殘差 {rim['rms_mm']:.2f} mm)、描繪半徑 {r_draw:.1f} mm")
-            print(f"  捲邊高度 {rim['h_rim_mm']:.2f} x {gain:.3f} = {h_draw:.2f} mm (增益:{gain_src});頂蓋中間 "
+            print(f"  捲邊高度 (深度) {rim['h_rim_mm']:.2f} x {gain:.3f} = {h_depth_est:.2f} mm (增益:{gain_src});頂蓋中間 "
                   f"{(rim['h_top_mm'] or float('nan')) * gain:.1f} mm")
             # 起點:離 home 最近的方向 (手臂少繞)
             if args.start_deg is None:
@@ -493,6 +515,7 @@ def main():
                     x0, y0 = x, y
 
             x, y, z_c, genuine = touch(x0, y0, z_start, z_floor, z_hi)
+            pending_contact = None
             shift = np.array([x - path_robot[0][0], y - path_robot[0][1]])
             dz = z_c - zr0
             log.event("contact", robot_xy=[x, y], z=z_c, z_est=zr0, dz=dz, shift=shift.tolist())
@@ -501,11 +524,9 @@ def main():
             if not tilted and genuine and rim["h_rim_mm"] > 5:
                 g_obs = h_contact / rim["h_rim_mm"]
                 if 0.9 < g_obs < 1.25:
-                    CalibrationStore().save("ridge_height_gain", {"gain": g_obs, "h_contact_mm": h_contact,
-                                                                  "h_apex_raw_mm": rim["h_rim_mm"], "cam_h_mm": cam_h_src,
-                                                                  "object": "circle_rim"},
-                                            source_run=log.path, notes="circle_trace 人工確認接觸")
-                    print(f"  這次增益 {g_obs:.3f} (已記錄)")
+                    # 12-09:畫完確認真的有墨水 (涵蓋 >= 80%) 才記;沒碰到也記的話,錯的高度會被當成學到的增益
+                    pending_contact = {"gain": g_obs, "h_contact_mm": h_contact, "h_apex_raw_mm": rim["h_rim_mm"],
+                                       "cam_h_mm": cam_h_src, "object": "circle_rim"}
             # ---------- 傾斜:沿圓多碰幾點 ----------
             # 筆尖在法蘭座標的側向位置 (手眼推的,各次差到 10 mm) 錯 1 mm,傾斜 15 度時整圈高度就差 ±0.3 mm、
             # 一圈一個起伏 (12-02 實機:先往上離開紙、再下來回到起點)。紙面不平也是一圈一個起伏。
@@ -693,6 +714,16 @@ def main():
                                             extra={"coverage": cov}):
                     e_ = best["radial_bias_mm"] - (r_draw - r_target)
                     print(f"  回饋:筆跡整圈{'往外' if e_ > 0 else '往內'} {abs(e_):.2f} mm (沒修正時) 已記錄,下次自動修正描繪半徑")
+            if pending_contact is not None and best.get("ok") and cov >= 0.8:
+                CalibrationStore().save("ridge_height_gain", pending_contact, source_run=log.path,
+                                        notes="circle_trace 人工確認接觸 (畫完確認有墨水)")
+                CalibrationStore().save(RIM_CONTACT, dict(pending_contact, z_contact=z_c, z_touch=z_touch,
+                                                          h_depth_mm=h_depth_est, center=list(rim["center"]), coverage=cov),
+                                        source_run=log.path, notes="畫得出來的捲邊接觸高度")
+                print(f"  這次接觸高度 {pending_contact['h_contact_mm']:.2f} mm 有畫出來 (涵蓋 {cov * 100:.0f}%),已記錄,下次直接用")
+            elif not tilted and (not best.get("ok") or cov < 0.3):
+                print("  !!! 幾乎沒有筆跡:筆可能沒碰到捲邊。這次的接觸高度不記錄。"
+                      "下次到估計高度後請每次 0.5 mm 往下,看到筆尖點出顏色再按 c")
             res.update({k_: best.get(k_) for k_ in ("mean_abs_dev_mm", "p90_abs_dev_mm", "max_abs_dev_mm", "radial_bias_mm",
                                                     "coverage")}, check_view=best.get("view"))
         except StopIteration:

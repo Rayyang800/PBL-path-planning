@@ -1,0 +1,23 @@
+{
+  "schema": 2,
+  "name": "rim_contact",
+  "created": "2026-12-09T15:29:58+08:00",
+  "source_run": "C:\\Users\\ray20\\Desktop\\Delta_Arm\\DRV-Modbus\\runs\\20261209-152719_circle_trace",
+  "supersedes": "20261209-152041.json",
+  "notes": "12-09 由當天畫得出來的紀錄補記",
+  "data": {
+    "gain": 1.06,
+    "h_contact_mm": 44.42070084194131,
+    "h_apex_raw_mm": 41.906321549001234,
+    "object": "circle_rim",
+    "z_contact": 510.19770084194136,
+    "z_touch": 465.77700000000004,
+    "h_depth_mm": 44.420700841941304,
+    "center": [
+      102.48569035313533,
+      93.53648864559096
+    ],
+    "coverage": 1.0,
+    "backfilled": true
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "schema": 2,
+  "name": "rim_contact",
+  "created": "2026-12-09T17:03:50+08:00",
+  "source_run": "C:\\Users\\ray20\\Desktop\\Delta_Arm\\DRV-Modbus\\runs\\20261209-170133_circle_trace",
+  "supersedes": "20261209-153653.json",
+  "notes": "畫得出來的捲邊接觸高度",
+  "data": {
+    "gain": 1.0599999999999992,
+    "h_contact_mm": 44.71325837528002,
+    "h_apex_raw_mm": 42.18231922196232,
+    "cam_h_mm": 382.2064018330174,
+    "object": "circle_rim",
+    "z_contact": 514.4902583752801,
+    "z_touch": 469.77700000000004,
+    "h_depth_mm": 44.71325837528005,
+    "center": [
+      180.44142464741492,
+      102.99057294709432
+    ],
+    "coverage": 1.0
+  }
+}

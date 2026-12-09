@@ -1,9 +1,9 @@
 {
   "schema": 2,
   "name": "pen_xy_offset",
-  "created": "2026-12-09T15:36:51+08:00",
-  "source_run": "C:\\Users\\ray20\\Desktop\\Delta_Arm\\DRV-Modbus\\runs\\20261209-153410_circle_trace",
-  "supersedes": "20261209-152956.json",
+  "created": "2026-12-09T17:11:48+08:00",
+  "source_run": "C:\\Users\\ray20\\Desktop\\Delta_Arm\\DRV-Modbus\\runs\\20261209-170925_circle_trace",
+  "supersedes": "20261209-170816.json",
   "notes": "筆跡回饋分析自動記錄",
   "data": {
     "n": [
@@ -17,8 +17,8 @@
       ]
     ],
     "b": [
-      1.4323173356049348,
-      0.2122871561019437
+      1.108070296750128,
+      0.674376749548564
     ],
     "kind": "circle",
     "coverage": 1.0
