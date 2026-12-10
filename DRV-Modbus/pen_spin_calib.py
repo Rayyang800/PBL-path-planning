@@ -74,6 +74,15 @@ def pick_angles(rz0, span=180.0, n=5, limit=RZ_LIMIT):
     return [0.0] + pos + neg
 
 
+TURN_STEP = 45.0                               # 每個 MovL 最多轉幾度 (12-10:一次轉 180° 控制器走了反方向,第 6 軸多繞 315°)
+
+
+def turn_steps(a_from, a_to, step=TURN_STEP):
+    """a_from -> a_to (相對 home 的 rz 度) 之間的角度 (不含起點、含終點),每步 <= step,方向固定 (不跨 ±180)。"""
+    n = max(1, int(np.ceil(abs(a_to - a_from) / step - 1e-9)))
+    return [float(a_from + (a_to - a_from) * k / n) for k in range(1, n + 1)]
+
+
 # ---------------- 模型 ----------------
 def predict_paper(A, t, T, R, R0, p):
     """指令 T、姿態 R 時筆尖落在紙面哪裡 (紙面 mm)。"""
@@ -227,10 +236,19 @@ def main():
     ap.add_argument("--speed", type=int, default=15)
     ap.add_argument("--margin", type=float, default=10.0, help="十字要在 tag 內緣再往內縮幾 mm 的範圍內")
     ap.add_argument("--z-floor", type=float, default=None)
+    ap.add_argument("--unplug", action="store_true",
+                    help="相機線太短:拍完「之前」照片後拔掉相機線再轉法蘭,回 home 後插回去再拍「之後」")
     ap.add_argument("--label", default="")
     ap.add_argument("--analyze", help="重新分析 runs\\<id>")
     args = ap.parse_args()
     if args.analyze:
+        after_png = os.path.join(args.analyze, "images", "home_after.png")
+        if not os.path.exists(after_png):            # --unplug 時插回相機前就停了:十字畫好但沒拍「之後」
+            from pen_calibrate import grab
+            input("這次紀錄沒有「之後」照片。確認手臂在 home、相機線插好、紙沒動,按 Enter 現在拍 ")
+            ok_, buf = cv2.imencode(".png", grab())
+            buf.tofile(after_png)
+            print("已拍:", after_png)
         meta, plan, res = reanalyze(args.analyze)
         print(summarize(res, previous_tip()))
         if res.get("ok") and input("存成新的筆尖側向位置? (y/N) ").strip().lower() == "y":
@@ -246,6 +264,19 @@ def main():
     import warp_pick as wp
     from drv_modbus import send, request
     from pen_calibrate import Arm, MOVE_ERRORS, Paused, ask, grab, LAST_GRAB, LAYOUT, MAX_SPEED, safe_region, small_cross
+
+    def grab_after(required=True):
+        """回 home 後拍「之後」。--unplug 時先請使用者插回相機線;拍不到可以重試。回傳 None = 放棄。"""
+        if args.unplug:
+            ask("\n手臂已回 home。請把相機線插回去 (等 2~3 秒讓電腦認到相機),好了按 Enter 拍照 ")
+        while True:
+            try:
+                return grab()
+            except Exception as e:                       # 相機還沒認到 / 線沒插好
+                print(f"  拍照失敗:{e}")
+                a = ask("  檢查相機線後按 Enter 重試" + ("" if required else ",或輸入 q 放棄 (之後可以 --analyze)") + " > ")
+                if a.strip().lower() == "q" and not required:
+                    return None
     from pen_quick_calib import Quit, probe_with_nudge, point_menu
     if not 1 <= args.speed <= MAX_SPEED:
         sys.exit(f"速度需在 1~{MAX_SPEED}")
@@ -346,6 +377,24 @@ def main():
         def save_plan():
             log.save_json("plan", dict(plan, z_touch=z_touch))
 
+        cur = {"deg": 0.0}                            # 目前法蘭相對 home 轉了幾度 (回 home 前要一步步轉回 0)
+
+        def turn_to(deg, z):
+            """在 (x, y, z) 一步步轉到 deg,每步 <= TURN_STEP,不讓控制器自己選方向。"""
+            for a in turn_steps(cur["deg"], deg):
+                arm.move(x, y, z, ori=spun(ori0, a))
+                cur["deg"] = a
+            arm.ori = spun(ori0, deg)
+
+        def unwind():
+            """回 home 前:先抬到安全高度,再一步步轉回 0°。"""
+            arm.lift_to(z_safe)
+            if abs(cur["deg"]) > 1e-6:
+                now = request.Get_TCP_Pose(c)
+                zz = now[2] if now is not None else z_safe
+                turn_to(0.0, zz)
+            arm.ori = list(ori0)
+
         def dot(k, ori):
             """在角度 k 的姿態畫十字,記下實際 TCP (含角度)。"""
             arm.ori = list(ori)
@@ -358,6 +407,8 @@ def main():
         print("\n[Ctrl+C = 停止並回 home] [移動中 空白/Esc/p = 停止並選單]")
         try:
             x, y = map(float, T)
+            if args.unplug:
+                ask("\n「之前」照片已拍好。請拔掉相機線 (建議拔相機那一端,線收好、不要垂在手臂旁邊被捲到),好了按 Enter ")
             ask("\n確認紙上沒有工件、手放急停旁後按 Enter:移到圓心上方安全高度 ")
             arm.move(x, y, z_safe, mov=send.MovP)
             if not args.pen_loaded:
@@ -375,9 +426,9 @@ def main():
             k = 1
             while k < len(oris):
                 try:
-                    arm.move(x, y, z_touch + args.hop, ori=oris[k - 1])
+                    arm.move(x, y, z_touch + args.hop, ori=spun(ori0, cur["deg"]))
                     print(f"  轉到 {args.angles[k]:+.0f}° (筆尖離紙 {args.hop:g} mm)")
-                    arm.move(x, y, z_touch + args.hop, ori=oris[k])
+                    turn_to(args.angles[k], z_touch + args.hop)
                     arm.move(x, y, z_touch + 2.0, ori=oris[k])
                     dot(k, oris[k])
                     arm.move(x, y, z_touch + args.hop, ori=oris[k])
@@ -396,15 +447,14 @@ def main():
                         raise Quit("使用者結束")
                     break
                 k += 1
-            arm.lift_to(z_safe)
+            unwind()
             arm.move(*home[:3], mov=send.MovP, ori=home[3:])
         except (Quit, Paused, KeyboardInterrupt) + MOVE_ERRORS as e:
             print("\n結束:", e, "-> 垂直抬起回 home")
             try:
-                arm.lift_to(z_safe)
+                unwind()
                 arm.move(*home[:3], mov=send.MovP, ori=home[3:])
-                if points:
-                    grab()
+                if points and grab_after(required=False) is not None:
                     log.save_snapshot("home_after", LAST_GRAB["snap"], LAST_GRAB["info"])
                     print("已拍下目前的十字,可用 python pen_spin_calib.py --analyze", log.path)
             except (Paused, KeyboardInterrupt) + MOVE_ERRORS:
@@ -416,7 +466,14 @@ def main():
 
         save_plan()
         time.sleep(1.0)
-        after = grab()
+        try:
+            after = grab_after()
+        except KeyboardInterrupt:
+            log.finish("aborted", {"reason": "插回相機線時 Ctrl+C", "points_done": len(points)})
+            print("\n手臂已在 home,十字都畫好了,只是還沒拍照。相機線插好後執行:\n"
+                  f"  python pen_spin_calib.py --analyze {log.path}")
+            c.close()
+            return
         log.save_snapshot("home_after", LAST_GRAB["snap"], LAST_GRAB["info"])
         res = analyze(before, after, layout, A, t, R0, args.pen_len, p_guess, points)
         log.save_json("spin_result", res)

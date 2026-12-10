@@ -506,7 +506,7 @@ def task_registry(cfg):
         pen_len = cfg.get("pivot", {}).get("pen_len")
         if not pen_len:
             raise ValueError("先在設定填「尺量筆長」(法蘭面到筆尖 mm)")
-        return ["--pen-len", str(pen_len)] + spd + pen + (["--go"] if mode == "go" else [])
+        return ["--pen-len", str(pen_len), "--unplug"] + spd + pen + (["--go"] if mode == "go" else [])
 
     return {
         "verify_circle": {"label": "畫圓驗證 (視覺 -> 筆尖)", "script": "pen_verify_circle.py", "uses_camera": True,
