@@ -267,6 +267,7 @@ const FIELDS = [
   ["circle.tilt_deg", "頂面:筆往外傾斜 (度,0 = 垂直,最多 20)", "number"],
   ["circle.bottom_tilt", "底面:筆往外傾斜 (度,10~20)", "number"],
   ["circle.bottom_offset", "底面:離罐壁 (mm,0 = 自動算最小值)", "number"],
+  ["circle.bottom_press", "底面:下筆多壓 (mm,預設 0;壓太多會把筆頭壓扁)", "number"],
   ["circle.retouch", "底面:重新校正筆尖 (沿圓碰 4 點;換筆、重新夾筆後勾一次)", "checkbox"],
   ["pivot.tilt", "筆尖 3D 校正:傾斜角度 (度)", "number"], ["pivot.guess_len", "筆尖 3D 校正:筆長初估 (mm)", "number"],
   ["pivot.approach", "筆尖 3D 校正:傾斜後先停在上方 (mm)", "number"],

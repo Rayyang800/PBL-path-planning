@@ -52,7 +52,7 @@ DEFAULT_CONFIG = {
     "seam": {"board_h": 0.0, "step_mm": 2.0, "approach": 3.0, "press": 0.0, "reverse": False, "source": "auto", "look_dz": 150.0},
     "verify": {"target": "auto", "radius": 8.0, "dz": 0.0},
     "circle": {"views": 1, "inset": 2.5, "approach": 5.0, "press": 0.0, "step_mm": 8.0, "cw": False, "tilt_deg": 0.0,
-               "bottom_tilt": 15.0, "bottom_offset": 0.0, "smooth": False, "smooth_speed": 5.0, "retouch": False},
+               "bottom_tilt": 15.0, "bottom_offset": 0.0, "bottom_press": 0.0, "smooth": False, "smooth_speed": 5.0, "retouch": False},
     "pivot": {"tilt": 12.0, "guess_len": 260.0, "approach": 40.0, "pen_len": 0.0},
     "dial": {"cols": 3, "rows": 3, "hop": 15.0, "invert": False, "tilt": 15.0, "n_dir": 8, "circle_r": 45.0, "run_tilts": "8,15", "inward": 0.0},
     "ridge": {"views": 5, "approach": 5.0, "press": 0.0, "step_mm": 2.0, "end_margin": 8.0, "reverse": False, "segmented": False},
@@ -484,7 +484,7 @@ def task_registry(cfg):
     def circle(mode, target, tilt):
         a = ["--target", target, "--tilt-deg", str(tilt), "--views", str(int(cc.get("views", 1))),
              "--inset", str(cc.get("inset", 2.5)), "--approach", str(cc.get("approach", 5.0)),
-             "--press", str(cc.get("press", 0.0)), "--step-mm", str(cc.get("step_mm", 8.0)),
+             "--press", str(cc.get("bottom_press", 0.0) if target == "bottom" else cc.get("press", 0.0)), "--step-mm", str(cc.get("step_mm", 8.0)),
              "--speed", str(min(15, int(cm.get("speed", 10))))]
         pen_len = cfg.get("pivot", {}).get("pen_len")
         a += ["--pen-len", str(pen_len)] if pen_len and tilt > 0 else []
