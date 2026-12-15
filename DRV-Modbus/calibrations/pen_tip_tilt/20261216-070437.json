@@ -1,0 +1,20 @@
+{
+  "schema": 2,
+  "name": "pen_tip_tilt",
+  "created": "2026-12-16T07:04:37+08:00",
+  "source_run": "C:\\Users\\ray20\\Desktop\\Delta_Arm\\DRV-Modbus\\runs\\20261216-064237_pen_pivot",
+  "supersedes": "20261211-132739.json",
+  "notes": "12-16 筆尖 TCP 校正 (碰尖點,垂直 + 15° 4 方向,人眼對準):(-46.63, 55.40, 279.45),RMS 0.27 mm、留一法變動 < 0.5 mm。筆長 279 和尺量 279、12-09 千分表推的 δL≈9 一致",
+  "data": {
+    "p_xy": [
+      -46.63327651828704,
+      55.39582002639054
+    ],
+    "pen_len": 279.45,
+    "method": "pivot_pin",
+    "tilt_deg": 15.0,
+    "resid_mm": 0.2698317635973848,
+    "n_points": 5,
+    "loo_max_mm": 0.48
+  }
+}

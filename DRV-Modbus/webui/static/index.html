@@ -190,7 +190,7 @@
 
     <div class="card">
       <div class="card-head"><h2>其他校正</h2></div>
-      <div class="task-row"><div><b>C 罐頭底面 (傾斜,已暫停)</b><div class="muted small">11/29 評估:筆太粗,貼到底角要 35~45°,手臂到不了或夾爪撞;15° 會擦到罐頭。保留程式,一定要填「尺量筆長」</div></div>
+      <div class="task-row"><div><b>C 罐頭底面 (傾斜)</b><div class="muted small">筆尖用「筆尖 TCP 校正:碰尖點」的結果 (進階設定的筆長要和它一樣,目前 279.45)。換筆、重夾後先重做護貝紙校正和 TCP 校正。每次畫完會記錄圓心和半徑偏差,下次自動修正</div></div>
         <div class="row"><button class="btn" data-launch="circle_bottom" data-mode="dry">預覽</button>
           <button class="btn" data-launch="circle_bottom" data-mode="go">開始</button></div></div>
       <div class="task-row"><div><b>筆尖側向校正:法蘭旋轉畫點 (底面傾斜用)</b><div class="muted small">護貝紙校正後做。從 home 的 XY 垂直下到紙面,只轉法蘭 (rz) 在 5 個角度各畫一個小十字 → 量出筆尖離法蘭軸的 XY。紙上不要放工件;要先在設定填「尺量筆長」。換筆、重夾後重做。<b>相機線太短:先拍「之前」照片後程式會請你拔掉相機線,回 home 後再請你插回去拍「之後」</b></div></div>
@@ -217,6 +217,9 @@
       <div class="task-row"><div><b>筆尖 3D 位置:分身算法 (建議,不動手臂)</b><div class="muted small">用手眼 (scan3d) + 護貝紙筆尖校正 + home 照片推出筆尖在手臂末端的位置,取代傾斜碰點。底面描繪會自動算,這裡只是查看數值,平常不用按</div></div>
         <div class="row"><button class="btn" data-launch="pen_tip_twin" data-mode="dry">計算</button>
           <button class="btn primary" data-launch="pen_tip_twin" data-mode="go">存檔</button></div></div>
+      <div class="task-row"><div><b>筆尖 TCP 校正:碰尖點</b><div class="muted small">紙上黏一個尖點 (位置、高度在下方設定)。筆垂直碰一次 + 多個傾斜角度各碰一次,每次人眼看、w/a/s/d 和 Enter 微調到筆尖剛好碰到尖點按 c → 算出筆尖在手臂末端的 x、y、筆長,並列出每個姿態的殘差 (某個方向特別大 = 還有其他誤差)。結果只存 pen_tip,不會改底面描繪用的值。換筆、重夾後要重做</div></div>
+        <div class="row"><button class="btn" data-launch="pen_pivot_pin" data-mode="dry">預覽</button>
+          <button class="btn primary" data-launch="pen_pivot_pin" data-mode="go">執行</button></div></div>
       <div class="task-row"><div><b>筆尖 3D 校正:傾斜碰點 (舊方法,不用做)</b><div class="muted small">垂直點一個點 → 手臂傾斜 4 次,每次人工把筆尖對準那個點按 c → 算出筆尖相對手臂末端的位置。換筆或重夾後要重做</div></div>
         <div class="row"><button class="btn" data-launch="pen_pivot" data-mode="go">執行</button></div></div>
     </div>

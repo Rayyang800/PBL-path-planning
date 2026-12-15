@@ -73,13 +73,17 @@ def extract_rim(xy, h, top_frac=0.7, sector_deg=5.0):
             "h_rim_mm": h_rim, "h_top_mm": float(np.median(h[inner])) if inner.sum() > 50 else None, "h_max_mm": hmax}
 
 
-def circle_path(center, r, h, step_mm=4.0, start_deg=0.0, overlap_deg=8.0, ccw=True):
-    """圓周等距點 (N,3) [x, y, h];多走 overlap_deg 讓頭尾接起來。"""
+def circle_path(center, r, h, step_mm=4.0, start_deg=0.0, overlap_deg=8.0, ccw=True, shape=None):
+    """圓周等距點 (N,3) [x, y, h];多走 overlap_deg 讓頭尾接起來。
+    shape = (c2, s2):依角度修正半徑 r(a) = r + c2·cos 2a + s2·sin 2a (橢圓回授,角度 a 為紙面座標)。"""
     n = max(12, int(np.ceil(2 * np.pi * r / step_mm)))
     span = 2 * np.pi + np.radians(overlap_deg)
     k = np.arange(int(np.ceil(n * span / (2 * np.pi))) + 1)
     a = np.radians(start_deg) + (1 if ccw else -1) * k * (2 * np.pi / n)
-    return np.c_[center[0] + r * np.cos(a), center[1] + r * np.sin(a), np.full(len(a), h)]
+    rr = np.full(len(a), float(r))
+    if shape is not None:
+        rr = rr + float(shape[0]) * np.cos(2 * a) + float(shape[1]) * np.sin(2 * a)
+    return np.c_[center[0] + rr * np.cos(a), center[1] + rr * np.sin(a), np.full(len(a), h)]
 
 
 def refine_with_color(img, pose, K, center, r0, h, search=(-3.0, 6.0), step_deg=3.0):

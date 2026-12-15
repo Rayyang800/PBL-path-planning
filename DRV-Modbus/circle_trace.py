@@ -53,6 +53,9 @@ def draw_plan(color, pose, K, rim, path, r_draw):
     return img
 
 
+PRIOR_INK_MAX = 1500       # 描繪前走廊內已有的紅色像素超過這個 -> 筆跡分析不可靠 (12-16:乾淨紙 ~500、畫過一圈 ~3300)
+
+
 def analyze_circle(before, after, layout, K, center, r, h, corridor=8.0, bin_deg=5.0):
     """筆跡離規劃圓的徑向偏差 (正 = 往外)。回傳 (dict, overlay)。"""
     pb, pa = scan3d.tag_pose(before, layout, K), scan3d.tag_pose(after, layout, K)
@@ -72,6 +75,9 @@ def analyze_circle(before, after, layout, K, center, r, h, corridor=8.0, bin_deg
     d_red = ridge_check.redness(after) - ridge_check.redness(bw)
     d_dark = cv2.cvtColor(bw, cv2.COLOR_BGR2GRAY).astype(np.float32) - cv2.cvtColor(after, cv2.COLOR_BGR2GRAY).astype(np.float32)
     inm = mask > 0
+    # 12-16:第 2 次畫在同一張紙上,「之前」照片裡走廊內已經有第 1 次的紅線 -> 新線壓在舊線上的地方前後沒變化,
+    # 被當成沒畫到 (涵蓋 99% 量成 74%、回授也記錯)。先數「之前」就有的紅色筆跡,太多就標記,回授不記錄。
+    prior = int(((ridge_check.redness(bw) > 40.0) & inm).sum())
 
     def thr(x, floor):
         v_ = x[inm]
@@ -81,7 +87,8 @@ def analyze_circle(before, after, layout, K, center, r, h, corridor=8.0, bin_deg
     ink = ((d_red > t_red) | ((d_dark > t_dark) & (d_red > 0.5 * t_red))) & inm
     ink = cv2.morphologyEx(ink.astype(np.uint8), cv2.MORPH_OPEN, np.ones((2, 2), np.uint8)) > 0
     v, u = np.nonzero(ink)
-    res = {"ok": False, "ink_pixels": int(len(v)), "r_plan_mm": r, "corridor_mm": corridor, "thr_red": t_red}
+    res = {"ok": False, "ink_pixels": int(len(v)), "r_plan_mm": r, "corridor_mm": corridor, "thr_red": t_red,
+           "prior_ink_pixels": prior}
     view = after.copy()
     cv2.polylines(view, [np.int32(ring(pa, r))], True, (255, 0, 255), 1)
     if len(v) < 30:
@@ -164,6 +171,8 @@ def main():
     ap.add_argument("--touch-points", type=int, default=None,
                     help="傾斜時沿圓人工碰幾個點 (擬合高度 z0 + a cos + b sin,補筆尖側向誤差造成的一邊高一邊低);"
                          "預設 bottom 4、其他 1")
+    ap.add_argument("--skip-air", action="store_true",
+                    help="傾斜時不空走一圈:傾斜好之後直接下降找接觸 (碰撞仍由分身檢查;罐頭位置、TCP 確認過再用)")
     ap.add_argument("--air-lift", type=float, default=None,
                     help="空走一圈時筆尖比描繪高幾 mm (預設 20)。拿掉罐頭、設 3 可以看筆尖和紙的距離是否整圈一樣")
     ap.add_argument("--smooth", action="store_true", help="連續運動 (控制器要先裝 loader,見 smooth_motion.py)")
@@ -282,7 +291,7 @@ def main():
                         st_ = CalibrationStore().load_latest("pen_tip_tilt")
                         if abs(float(st_["data"]["pen_len"]) - float(tip["p"][2])) <= 1.0:
                             tip = dict(tip, p=np.r_[st_["data"]["p_xy"], tip["p"][2]], xy_source=st_.get("source_run"))
-                            how = {"spin": "法蘭旋轉畫點量的", "dial": "千分表傾斜量的", "dial+ink": "千分表 + 筆跡修正的"}.get(st_["data"].get("method"), "之前 4 點反推的")
+                            how = {"spin": "法蘭旋轉畫點量的", "dial": "千分表傾斜量的", "dial+ink": "千分表 + 筆跡修正的", "pivot_pin": "筆尖 TCP 校正 (碰尖點) 量的"}.get(st_["data"].get("method"), "之前 4 點反推的")
                             print(f"  筆尖側向位置用{how} {np.round(st_['data']['p_xy'], 1).tolist()} mm "
                                   f"({os.path.basename(str(st_.get('source_run')))});這次只碰起點一點")
                         else:
@@ -367,8 +376,17 @@ def main():
             else:
                 o_pen, o_note, _ = pen_offset.learned(fb_kind, match=fb_cond if tilted else None)
                 dr_fb, dr_note, _ = pen_offset.learned_radial(fb_kind, fb_cond)
+            # 形狀 (依角度修正半徑):只用在底面 (頂面是期末展示項目,先不動)
+            sh_fb, sh_note = (0.0, 0.0), "只用在底面"
+            if args.target == "bottom":
+                if args.no_pen_offset:
+                    sh_note = "已關閉"
+                else:
+                    sh_fb, sh_note, _ = pen_offset.learned_shape(fb_kind, fb_cond)
             if np.any(o_pen != 0):
                 print(f"  回授修正 筆尖偏移 ({o_note}):路徑移 ({-o_pen[0]:+.2f}, {-o_pen[1]:+.2f}) mm")
+            if np.any(np.asarray(sh_fb) != 0):
+                print(f"  回授修正 形狀 ({sh_note}):半徑依角度修正,最多 ±{np.hypot(*sh_fb):.2f} mm")
             if dr_fb != 0:
                 print(f"  回授修正 半徑 ({dr_note}):描繪半徑 {dr_fb:+.2f} mm")
             elif args.no_pen_offset:
@@ -378,7 +396,8 @@ def main():
                 r_draw = r_target + dr_fb
 
             def make_path(r):
-                return circle_rim.circle_path(rim["center"], r, h_path, args.step_mm, start_deg, ccw=not args.cw)
+                return circle_rim.circle_path(rim["center"], r, h_path, args.step_mm, start_deg, ccw=not args.cw,
+                                              shape=sh_fb if np.any(np.asarray(sh_fb) != 0) else None)
 
             offset, precheck = None, None
             if tilted:
@@ -423,6 +442,7 @@ def main():
                     "z_touch": z_touch, "z_safe": z_safe, "object_home": obj, "cam_h_mm": cam_h_src,
                     "pen_offset_applied": o_pen.tolist(), "pen_offset_note": o_note,
                     "radius_feedback_mm": r_draw - r_target, "radius_feedback_note": dr_note, "r_target": r_target,
+                    "shape_feedback": list(sh_fb), "shape_feedback_note": sh_note,
                     "feedback": not args.no_pen_offset, "feedback_kind": fb_kind, "feedback_cond": fb_cond,
                     "tilt_deg": args.tilt_deg, "oris": oris, "target": args.target, "bottom_offset": offset,
                     "h_path": h_path, "precheck": precheck, "smooth": sm is not None}
@@ -477,18 +497,26 @@ def main():
                 above, up = tp.entry()
                 lift = tilt_plan.AIR_LIFT if args.air_lift is None else args.air_lift
                 air = [[p[0], p[1], p[2] + lift] + p[3:] for p in tp.draw]
-                ask(f"\n確認洋紅圓位置 (circle_trace_plan.png)、工件和校正紙沒動、周圍沒有其他東西,手放急停旁。\n"
-                    f"按 Enter:移到起點上方、繞筆尖傾斜 {args.tilt_deg:g} 度,先在高 {lift:g} mm 處空走一圈 (不碰工件)。"
-                    f"筆尖和紙的距離整圈都應該差不多是 {lift:g} mm,不是就按 Ctrl+C ")
+                if args.skip_air:
+                    ask(f"\n確認洋紅圓位置 (circle_trace_plan.png)、工件和校正紙沒動、周圍沒有其他東西,手放急停旁。\n"
+                        f"按 Enter:移到起點上方、繞筆尖傾斜 {args.tilt_deg:g} 度 (這次不空走,碰撞只靠分身檢查) ")
+                else:
+                    ask(f"\n確認洋紅圓位置 (circle_trace_plan.png)、工件和校正紙沒動、周圍沒有其他東西,手放急停旁。\n"
+                        f"按 Enter:移到起點上方、繞筆尖傾斜 {args.tilt_deg:g} 度,先在高 {lift:g} mm 處空走一圈 (不碰工件)。"
+                        f"筆尖和紙的距離整圈都應該差不多是 {lift:g} mm,不是就按 Ctrl+C ")
                 arm.move(*above[:3], ori=list(home[3:]))
                 arm.move(*up[:3], ori=up[3:])
                 arm.ori = list(up[3:])
-                arm.move(*air[0][:3], ori=air[0][3:])
-                follow(air, "空走")
-                end_up = tp.raised(air[-1])
-                arm.move(*end_up[:3], ori=end_up[3:])
-                arm.move(*up[:3], ori=up[3:])
-                ask("空走時夾爪、相機、線材都沒有碰到東西,而且圓的位置正確?按 Enter 下降找接觸 (不對就按 Ctrl+C) ")
+                if args.skip_air:
+                    log.event("air_walk_skipped")
+                    ask("已傾斜在起點上方。按 Enter 下降找接觸 (不對就按 Ctrl+C) ")
+                else:
+                    arm.move(*air[0][:3], ori=air[0][3:])
+                    follow(air, "空走")
+                    end_up = tp.raised(air[-1])
+                    arm.move(*end_up[:3], ori=end_up[3:])
+                    arm.move(*up[:3], ori=up[3:])
+                    ask("空走時夾爪、相機、線材都沒有碰到東西,而且圓的位置正確?按 Enter 下降找接觸 (不對就按 Ctrl+C) ")
                 z_hi = up[2]
                 allow = lambda x, y, z: tp.allowed([x, y, z] + list(arm.ori))
             else:
@@ -690,7 +718,7 @@ def main():
             best = None
             for before, after, name in check_pairs:
                 r_, v_ = analyze_circle(before, after, layout, K, [rim["center"][0] + 0, rim["center"][1]], r_target, h_path + dz,
-                                        corridor=8.0 + abs(r_draw - r_target))
+                                        corridor=8.0 + abs(r_draw - r_target) + float(np.hypot(*sh_fb)))
                 r_["view"] = name
                 pose_a = scan3d.tag_pose(after, layout, K)
                 if pose_a is not None:
@@ -704,6 +732,11 @@ def main():
             # 記錄這次的筆跡偏差 (回授開關只管「用不用」,記錄一直做);傾斜的另外記 (kind circle_bottom + 條件)
             fb_kind, fb_cond = fb_condition()
             cov = best.get("coverage", 0) or 0
+            if (best.get("prior_ink_pixels") or 0) >= PRIOR_INK_MAX:
+                print(f"  !!! 描繪前照片的走廊裡已經有紅色筆跡 ({best['prior_ink_pixels']} 像素,上一次畫的線?)。"
+                      "新線壓在舊線上的地方量不到,上面的涵蓋率、偏差都不可靠,這次不記錄回授、不記錄接觸高度。"
+                      "下次請換一張紙 / 擦掉舊線,或把罐頭移到紙上別的位置")
+                best = dict(best, ok=False)
             if best.get("ok") and cov >= 0.5:               # 圓心:要涵蓋半圈以上,圓弧太短時圓心和半徑分不開
                 sh = best["ink_circle"]["center_shift_mm"]
                 if pen_offset.record(np.eye(2), sh, o_pen, fb_kind, run=log.path,
@@ -714,6 +747,13 @@ def main():
                                             extra={"coverage": cov}):
                     e_ = best["radial_bias_mm"] - (r_draw - r_target)
                     print(f"  回饋:筆跡整圈{'往外' if e_ > 0 else '往內'} {abs(e_):.2f} mm (沒修正時) 已記錄,下次自動修正描繪半徑")
+            if args.target == "bottom" and best.get("ok") and cov >= pen_offset.SHAPE_MIN_COV:
+                hm = pen_offset.harmonics(best.get("profile") or [])
+                if hm is not None and pen_offset.record_shape((hm["c2"], hm["s2"]), sh_fb, fb_kind, fb_cond, run=log.path,
+                                                               extra={"coverage": cov, "resid_mm": hm["resid"]}):
+                    amp, axis = pen_offset.describe_shape(hm["c2"] - sh_fb[0], hm["s2"] - sh_fb[1])
+                    amp_now, _ = pen_offset.describe_shape(hm["c2"], hm["s2"])
+                    print(f"  回饋:筆跡橢圓 {amp_now:.2f} mm (沒修正時 {amp:.2f} mm、長軸 {axis:.0f}°) 已記錄,下次依角度修正半徑")
             if pending_contact is not None and best.get("ok") and cov >= 0.8:
                 CalibrationStore().save("ridge_height_gain", pending_contact, source_run=log.path,
                                         notes="circle_trace 人工確認接觸 (畫完確認有墨水)")
@@ -721,7 +761,7 @@ def main():
                                                           h_depth_mm=h_depth_est, center=list(rim["center"]), coverage=cov),
                                         source_run=log.path, notes="畫得出來的捲邊接觸高度")
                 print(f"  這次接觸高度 {pending_contact['h_contact_mm']:.2f} mm 有畫出來 (涵蓋 {cov * 100:.0f}%),已記錄,下次直接用")
-            elif not tilted and (not best.get("ok") or cov < 0.3):
+            elif not tilted and (not best.get("ok") or cov < 0.3) and (best.get("prior_ink_pixels") or 0) < PRIOR_INK_MAX:
                 print("  !!! 幾乎沒有筆跡:筆可能沒碰到捲邊。這次的接觸高度不記錄。"
                       "下次到估計高度後請每次 0.5 mm 往下,看到筆尖點出顏色再按 c")
             res.update({k_: best.get(k_) for k_ in ("mean_abs_dev_mm", "p90_abs_dev_mm", "max_abs_dev_mm", "radial_bias_mm",

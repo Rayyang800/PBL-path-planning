@@ -25,6 +25,9 @@ from run_log import CalibrationStore
 
 NAME = "pen_xy_offset"
 RADIAL = "circle_radial"
+SHAPE = "circle_shape"
+MAX_SHAPE = 3.0        # 橢圓 (2 次諧波) 修正振幅上限 (mm)
+SHAPE_MIN_COV = 0.8    # 筆跡涵蓋這麼多才記錄形狀 (缺一段時 2 次諧波會被帶歪)
 MAX_ABS = 3.0          # 超過 3 mm 的修正不信 (可能是目標本身找錯)
 MAX_RADIAL = 5.0       # 半徑修正上限 (mm)
 BASE_CALIB = "pen_paper"   # 12-09:回饋只用這個校正「最新一版之後」的紀錄
@@ -139,3 +142,54 @@ def learned_radial(kind, cond=None, n_last=5):
     if abs(dr) > MAX_RADIAL:
         return 0.0, "半徑回饋太大,不修正", len(es)
     return dr, f"最近 {len(es)} 筆{kind}半徑回饋 (筆跡平均{'往內' if dr > 0 else '往外'} {abs(dr):.2f} mm)", len(es)
+
+
+# ---------------- 圓的形狀 (依角度修正半徑) 回授 ----------------
+# 12-16 罐頭底面 (傾斜 15°) 兩次:筆跡相對目標圓除了整圈內外、圓心偏,還有一個橢圓 (2 次諧波)
+# 1.32 mm 長軸 -8° / 1.28 mm 長軸 -6°,大小方向幾乎一樣 -> 可重複,下次依角度反向補。
+# 控制器自己記錄的筆尖軌跡是正圓 (誤差 0.1 mm),所以來源在手臂傾斜姿態的絕對定位或筆本身,不是路徑規劃。
+def harmonics(profile):
+    """profile:[[角度 (度), 徑向偏差 mm, 像素數], ...] (circle_trace 筆跡分析)。
+    回傳 dict(mean, c1, s1, c2, s2, resid);偏差 ≈ mean + c1 cos a + s1 sin a + c2 cos 2a + s2 sin 2a。"""
+    pr = np.asarray(profile, float)
+    if pr.ndim != 2 or len(pr) < 12:
+        return None
+    t = np.radians(pr[:, 0])
+    M = np.c_[np.ones_like(t), np.cos(t), np.sin(t), np.cos(2 * t), np.sin(2 * t)]
+    c, *_ = np.linalg.lstsq(M, pr[:, 1], rcond=None)
+    return {"mean": float(c[0]), "c1": float(c[1]), "s1": float(c[2]), "c2": float(c[3]), "s2": float(c[4]),
+            "resid": float(np.std(pr[:, 1] - M @ c))}
+
+
+def describe_shape(c2, s2):
+    amp = float(np.hypot(c2, s2))
+    axis = float(np.degrees(np.arctan2(s2, c2)) / 2.0)          # 往外最多的方向 (長軸)
+    return amp, axis
+
+
+def record_shape(measured, applied, kind, cond=None, run=None, extra=None):
+    """measured / applied:(c2, s2)。存「沒修正時」的形狀 = 量到的 - 當時路徑已加的。"""
+    u = np.asarray(measured, float) - np.asarray(applied if applied is not None else (0.0, 0.0), float)
+    if not np.all(np.isfinite(u)) or np.hypot(*u) > MAX_SHAPE:
+        return False
+    CalibrationStore().save(SHAPE, {"c2": float(u[0]), "s2": float(u[1]), "kind": kind, **(cond or {}), **(extra or {})},
+                            source_run=run, notes="筆跡回饋:圓的橢圓形狀 (2 次諧波,沒修正時);下次半徑依角度 -= c2 cos2a + s2 sin2a")
+    return True
+
+
+def learned_shape(kind, cond=None, n_last=5):
+    """回傳 ((c2, s2) 要加到路徑半徑的修正, 說明, 筆數)。修正 = -最近幾筆的中位數 (c2、s2 各自)。"""
+    cs = []
+    for d in _iter_records(SHAPE):
+        if d.get("kind") != kind or not _matches(d, cond):
+            continue
+        cs.append((float(d["c2"]), float(d["s2"])))
+        if len(cs) >= n_last:
+            break
+    if not cs:
+        return (0.0, 0.0), "最新筆尖校正之後沒有條件相同的形狀回饋紀錄,不修正", 0
+    med = np.median(np.array(cs), axis=0)
+    if np.hypot(*med) > MAX_SHAPE:
+        return (0.0, 0.0), "形狀回饋太大,不修正", len(cs)
+    amp, axis = describe_shape(*med)
+    return (float(-med[0]), float(-med[1])), f"最近 {len(cs)} 筆{kind}形狀回饋 (橢圓 {amp:.2f} mm、長軸 {axis:.0f}°)", len(cs)

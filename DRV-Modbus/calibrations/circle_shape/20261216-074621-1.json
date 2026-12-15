@@ -1,0 +1,20 @@
+{
+  "schema": 2,
+  "name": "circle_shape",
+  "created": "2026-12-16T07:46:21+08:00",
+  "source_run": "runs\\20261216-072754_circle_trace",
+  "supersedes": "20261216-074621.json",
+  "notes": "筆跡回饋:圓的橢圓形狀 (2 次諧波,沒修正時);下次半徑依角度 -= c2 cos2a + s2 sin2a",
+  "data": {
+    "c2": 1.2535160986803022,
+    "s2": -0.25613696084120957,
+    "kind": "circle_bottom",
+    "target": "bottom",
+    "tilt_deg": 15.0,
+    "pen_len": 279.4,
+    "tip_xy": "-46.6,55.4",
+    "coverage": 0.99,
+    "resid_mm": 0.7725299602340963,
+    "backfill": "重新分析 (以第 1 次乾淨照片為基準,重疊段用第 1 次位置)"
+  }
+}

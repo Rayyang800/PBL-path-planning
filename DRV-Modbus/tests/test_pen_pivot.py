@@ -7,7 +7,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pen_pivot import CONV, check_reference, inspect_points
+from pen_pivot import CONV, check_reference, inspect_points, pose_label, pose_plan
 
 
 class PivotTest(unittest.TestCase):
@@ -44,6 +44,28 @@ class PivotTest(unittest.TestCase):
         for row in self.rows:
             row["tcp"] = self.rows[0]["tcp"]
         self.assertFalse(inspect_points(self.rows)["fit_ok"])
+
+
+class PlanTest(unittest.TestCase):
+    def test_four_directions_match_old_order(self):
+        self.assertEqual([pose_label(t) for t in pose_plan([12.0], 4)], ["X+", "Y-", "X-", "Y+"])
+
+    def test_eight_directions_two_tilts_fit_and_tolerate_one_skip(self):
+        tip, pivot = np.array([-52., 52.5, 270.]), np.array([480., -55., 300.])
+        base = Rotation.from_euler(CONV, [-179.2, 0.6, -107.8], degrees=True)
+        plan = pose_plan([10.0, 20.0], 8)
+        self.assertEqual(len(plan), 16)
+        rng = np.random.default_rng(3)
+        rows = []
+        for tilt in [None] + plan:
+            rot = base if tilt is None else Rotation.from_rotvec(np.radians(tilt[1]) * np.array(tilt[0])) * base
+            tcp = pivot - rot.apply(tip) + rng.normal(0, 0.1, 3)
+            rows.append({"tcp": [*tcp, *rot.as_euler(CONV, degrees=True)], "tilt": tilt})
+        expected = ["垂直"] + [pose_label(t) for t in plan]
+        report = inspect_points(rows[:5] + rows[6:], expected)
+        self.assertEqual(len(report["missing"]), 1)
+        self.assertTrue(report["fit_ok"])
+        self.assertLess(np.abs(np.array(report["p_tool_mm"]) - tip).max(), 0.6)
 
 
 if __name__ == "__main__":

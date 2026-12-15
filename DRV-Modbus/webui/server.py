@@ -52,8 +52,10 @@ DEFAULT_CONFIG = {
     "seam": {"board_h": 0.0, "step_mm": 2.0, "approach": 3.0, "press": 0.0, "reverse": False, "source": "auto", "look_dz": 150.0},
     "verify": {"target": "auto", "radius": 8.0, "dz": 0.0},
     "circle": {"views": 1, "inset": 2.5, "approach": 5.0, "press": 0.0, "step_mm": 8.0, "cw": False, "tilt_deg": 0.0,
-               "bottom_tilt": 15.0, "bottom_offset": 0.0, "bottom_press": 0.0, "smooth": False, "smooth_speed": 5.0, "retouch": False},
-    "pivot": {"tilt": 12.0, "guess_len": 260.0, "approach": 40.0, "pen_len": 0.0},
+               "bottom_tilt": 15.0, "bottom_offset": 0.0, "bottom_press": 0.0, "smooth": False, "smooth_speed": 5.0, "retouch": False,
+               "skip_air": False},
+    "pivot": {"tilt": 12.0, "guess_len": 260.0, "approach": 40.0, "pen_len": 0.0,
+              "pin_x": 129.0, "pin_y": 129.0, "pin_h": 62.6, "pin_tilts": "15", "pin_n_dir": 8},
     "dial": {"cols": 3, "rows": 3, "hop": 15.0, "invert": False, "tilt": 15.0, "n_dir": 8, "circle_r": 45.0, "run_tilts": "8,15", "inward": 0.0},
     "ridge": {"views": 5, "approach": 5.0, "press": 0.0, "step_mm": 2.0, "end_margin": 8.0, "reverse": False, "segmented": False},
     "scan": {"cam_h": 380.0, "radius": 60.0, "n_ring": 8, "clearance": 40.0, "obj_h": 0.0,
@@ -475,6 +477,7 @@ def task_registry(cfg):
     rg = cfg.get("ridge", DEFAULT_CONFIG["ridge"])
     cc = cfg.get("circle", DEFAULT_CONFIG["circle"])
     dl = cfg.get("dial", DEFAULT_CONFIG["dial"])
+    pv = cfg.get("pivot", DEFAULT_CONFIG["pivot"])
 
     def verify(mode):
         a = ["--target", str(vf.get("target") or "auto"), "--radius", str(vf.get("radius", 8.0)),
@@ -490,6 +493,7 @@ def task_registry(cfg):
         a += ["--pen-len", str(pen_len)] if pen_len and tilt > 0 else []
         a += ["--bottom-offset", str(cc["bottom_offset"])] if target == "bottom" and cc.get("bottom_offset") else []
         a += ["--touch-points", "4"] if target == "bottom" and cc.get("retouch") else []
+        a += ["--skip-air"] if tilt > 0 and cc.get("skip_air") else []
         a += ["--cw"] if cc.get("cw") else []
         a += ["--smooth", "--smooth-speed", str(float(cc.get("smooth_speed") or 5.0))] if cc.get("smooth") else []
         return a + nofb + (["--go"] if mode == "go" else [])
@@ -567,6 +571,13 @@ def task_registry(cfg):
                                           "--guess-len", str(cfg.get("pivot", {}).get("guess_len", 260.0)),
                                           "--approach", str(cfg.get("pivot", {}).get("approach", 40.0)),
                                           "--speed", str(min(15, int(cm.get("speed", 10))))] + (["--go"] if m == "go" else [])},
+        "pen_pivot_pin": {"label": "筆尖 TCP 校正 (碰尖點)", "script": "pen_pivot.py", "uses_camera": False, "moves": True,
+                          "build": lambda m: ["--at", str(float(pv.get("pin_x", 129.0))), str(float(pv.get("pin_y", 129.0))),
+                                              "--height", str(float(pv.get("pin_h") or 0.0)),
+                                              "--tilts", str(pv.get("pin_tilts") or "15").replace(" ", ""),
+                                              "--n-dir", str(int(pv.get("pin_n_dir") or 8)),
+                                              "--approach", str(float(pv.get("approach", 40.0))),
+                                              "--speed", str(min(15, int(cm.get("speed", 10))))] + (["--go"] if m == "go" else [])},
         "smooth_diag": {"label": "連續運動:檢查控制器 (唯讀)", "script": "smooth_motion.py", "uses_camera": False,
                         "moves": False, "build": lambda m: ["diag"]},
         "pen_tip_twin": {"label": "筆尖 3D (分身算法,不動手臂)", "script": "pen_tip_twin.py", "uses_camera": False,
