@@ -45,6 +45,14 @@ class TiltPlan:
         self.twin = twin or twin_check.Twin()
         self.q_home = self.twin.home_q(self.home)
         self.tool, self.nib = self.twin.tool_points(self.p)
+        # 筆本身 (筆尖、錐面、筆桿) 的點:--pen-near-wall 時這些點不做「離罐頭太近」檢查 (夾爪、相機照樣檢查)
+        pen = []
+        for s in self.twin.model["tool_envelope"]["along_pen"]:
+            n_h = max(2, int(np.ceil((s["to"] - s["from"]) / 4.0)) + 1)
+            pen += [bool(s.get("nib")) or str(s.get("name", "")).startswith("pen")] * (n_h * 24)
+        self.pen_mask = np.r_[np.array(pen, bool), np.zeros(len(self.tool) - len(pen), bool)]
+        self.nib_r = float(next((s["r"] for s in self.twin.model["tool_envelope"]["along_pen"] if s.get("name") == "nib"), 3.5))
+        self.pen_wall_ok = False
         self.center_w = self.A @ self.center + self.t + (self.R0 @ self.p)[:2]
         self.paper_z = self.z_touch + (self.R0 @ self.p)[2]
         self.scale = float(np.mean(np.linalg.svd(self.A, compute_uv=False)))    # 手臂 mm / 紙面 mm
@@ -124,6 +132,8 @@ class TiltPlan:
         bad = (rad < self.r_obj * self.scale + m) & (h < self.h_obj + MARGIN_WALL)
         if self.target == "rim":
             bad = bad & body                                    # 頂面模式:筆尖本來就要碰捲邊
+        elif self.pen_wall_ok:
+            bad = bad & ~self.pen_mask                          # 使用者確認筆可以靠近罐壁:只檢查夾爪、相機
         bad = bad.any(1)
         if bad.any():
             return samples[int(np.argmax(bad))][0], "工具離罐頭太近"

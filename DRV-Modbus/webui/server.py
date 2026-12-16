@@ -53,7 +53,7 @@ DEFAULT_CONFIG = {
     "verify": {"target": "auto", "radius": 8.0, "dz": 0.0},
     "circle": {"views": 1, "inset": 2.5, "approach": 5.0, "press": 0.0, "step_mm": 8.0, "cw": False, "tilt_deg": 0.0,
                "bottom_tilt": 15.0, "bottom_offset": 0.0, "bottom_press": 0.0, "smooth": False, "smooth_speed": 5.0, "retouch": False,
-               "skip_air": False},
+               "skip_air": False, "pen_near_wall": False},
     "pivot": {"tilt": 12.0, "guess_len": 260.0, "approach": 40.0, "pen_len": 0.0,
               "pin_x": 129.0, "pin_y": 129.0, "pin_h": 62.6, "pin_tilts": "15", "pin_n_dir": 8},
     "dial": {"cols": 3, "rows": 3, "hop": 15.0, "invert": False, "tilt": 15.0, "n_dir": 8, "circle_r": 45.0, "run_tilts": "8,15", "inward": 0.0},
@@ -494,6 +494,7 @@ def task_registry(cfg):
         a += ["--bottom-offset", str(cc["bottom_offset"])] if target == "bottom" and cc.get("bottom_offset") else []
         a += ["--touch-points", "4"] if target == "bottom" and cc.get("retouch") else []
         a += ["--skip-air"] if tilt > 0 and cc.get("skip_air") else []
+        a += ["--pen-near-wall"] if target == "bottom" and cc.get("pen_near_wall") else []
         a += ["--cw"] if cc.get("cw") else []
         a += ["--smooth", "--smooth-speed", str(float(cc.get("smooth_speed") or 5.0))] if cc.get("smooth") else []
         return a + nofb + (["--go"] if mode == "go" else [])
@@ -544,6 +545,11 @@ def task_registry(cfg):
                          "build": lambda m: circle(m, "rim", float(cc.get("tilt_deg") or 0.0))},
         "circle_bottom": {"label": "罐頭底面外圍 傾斜 (工件 C)", "script": "circle_trace.py", "uses_camera": True, "moves": True,
                           "build": lambda m: circle(m, "bottom", float(cc.get("bottom_tilt") or 15.0))},
+        "circle_check": {"label": "罐頭底面筆跡檢查 (四周拍照,不畫線)", "script": "circle_check.py", "uses_camera": True,
+                         "moves": True,
+                         "build": lambda m: ((["--offset", str(float(cc["bottom_offset"]))] if cc.get("bottom_offset") else [])
+                                             + ["--speed", str(min(15, int(cm.get("speed", 10))))]
+                                             + (["--go"] if m == "go" else []))},
         "pen_spin": {"label": "筆尖側向校正 (法蘭旋轉畫點)", "script": "pen_spin_calib.py", "uses_camera": True, "moves": True,
                      "build": pen_spin},
         "dial_level": {"label": "紙面水平量測 (千分表)", "script": "dial_level.py", "uses_camera": False, "moves": True,

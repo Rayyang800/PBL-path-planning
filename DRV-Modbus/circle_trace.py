@@ -56,9 +56,12 @@ def draw_plan(color, pose, K, rim, path, r_draw):
 PRIOR_INK_MAX = 1500       # 描繪前走廊內已有的紅色像素超過這個 -> 筆跡分析不可靠 (12-16:乾淨紙 ~500、畫過一圈 ~3300)
 
 
-def analyze_circle(before, after, layout, K, center, r, h, corridor=8.0, bin_deg=5.0):
-    """筆跡離規劃圓的徑向偏差 (正 = 往外)。回傳 (dict, overlay)。"""
-    pb, pa = scan3d.tag_pose(before, layout, K), scan3d.tag_pose(after, layout, K)
+def analyze_circle(before, after, layout, K, center, r, h, corridor=8.0, bin_deg=5.0, r_min=None, arc=None):
+    """筆跡離規劃圓的徑向偏差 (正 = 往外)。回傳 (dict, overlay)。
+    r_min:走廊內緣最小半徑 (罐壁;更內側在罐頭底下,看不到)。arc=(方位角, 半寬) 度:只用這段 (四周檢查照片看得到的那側)。"""
+    # before=None:單獨檢查 (沒有描繪前的照片) -> 直接用紅色程度,不做前後相減
+    pa = scan3d.tag_pose(after, layout, K)
+    pb = pa if before is None else scan3d.tag_pose(before, layout, K)
     if pb is None or pa is None:
         return {"ok": False, "reason": "前或後的照片看不到校正紙 tag"}, after.copy()
 
@@ -67,23 +70,32 @@ def analyze_circle(before, after, layout, K, center, r, h, corridor=8.0, bin_deg
 
     mask = np.zeros(after.shape[:2], np.uint8)
     cv2.fillPoly(mask, [np.int32(ring(pa, r + corridor))], 1)
-    cv2.fillPoly(mask, [np.int32(ring(pa, max(1.0, r - corridor)))], 0)
-    src = np.vstack([ring(pb, r + corridor + 8)[::6], ring(pb, max(1.0, r - corridor - 8))[::6]])
-    dst = np.vstack([ring(pa, r + corridor + 8)[::6], ring(pa, max(1.0, r - corridor - 8))[::6]])
-    Hm, _ = cv2.findHomography(np.float32(src), np.float32(dst))
-    bw = cv2.warpPerspective(before, Hm, (after.shape[1], after.shape[0]))
-    d_red = ridge_check.redness(after) - ridge_check.redness(bw)
-    d_dark = cv2.cvtColor(bw, cv2.COLOR_BGR2GRAY).astype(np.float32) - cv2.cvtColor(after, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    cv2.fillPoly(mask, [np.int32(ring(pa, max(1.0, r - corridor, r_min or 0.0)))], 0)
+    if before is None:
+        bw = np.full_like(after, 255)
+        d_red = ridge_check.redness(after)
+        d_dark = np.zeros(after.shape[:2], np.float32)
+    else:
+        src = np.vstack([ring(pb, r + corridor + 8)[::6], ring(pb, max(1.0, r - corridor - 8))[::6]])
+        dst = np.vstack([ring(pa, r + corridor + 8)[::6], ring(pa, max(1.0, r - corridor - 8))[::6]])
+        Hm, _ = cv2.findHomography(np.float32(src), np.float32(dst))
+        bw = cv2.warpPerspective(before, Hm, (after.shape[1], after.shape[0]))
+        d_red = ridge_check.redness(after) - ridge_check.redness(bw)
+        d_dark = cv2.cvtColor(bw, cv2.COLOR_BGR2GRAY).astype(np.float32) - cv2.cvtColor(after, cv2.COLOR_BGR2GRAY).astype(np.float32)
     inm = mask > 0
     # 12-16:第 2 次畫在同一張紙上,「之前」照片裡走廊內已經有第 1 次的紅線 -> 新線壓在舊線上的地方前後沒變化,
     # 被當成沒畫到 (涵蓋 99% 量成 74%、回授也記錯)。先數「之前」就有的紅色筆跡,太多就標記,回授不記錄。
-    prior = int(((ridge_check.redness(bw) > 40.0) & inm).sum())
+    prior = 0 if before is None else int(((ridge_check.redness(bw) > 40.0) & inm).sum())
 
     def thr(x, floor):
         v_ = x[inm]
         med = float(np.median(v_))
         return max(floor, med + 6.0 * 1.4826 * float(np.median(np.abs(v_ - med))))
     t_red, t_dark = thr(d_red, 8.0), thr(d_dark, 12.0)
+    if before is None:
+        # 單獨檢查:不是前後相減,走廊裡筆跡佔很大比例 -> 中位數 / MAD 被筆跡拉高 (12-16 門檻 47,漏掉一半)。
+        # 背景用走廊的 25 百分位 (紙),筆跡實測紅色 35~60、紙 -6~10
+        t_red = max(15.0, float(np.percentile(d_red[inm], 25)) + 15.0)
     ink = ((d_red > t_red) | ((d_dark > t_dark) & (d_red > 0.5 * t_red))) & inm
     ink = cv2.morphologyEx(ink.astype(np.uint8), cv2.MORPH_OPEN, np.ones((2, 2), np.uint8)) > 0
     v, u = np.nonzero(ink)
@@ -98,6 +110,11 @@ def analyze_circle(before, after, layout, K, center, r, h, corridor=8.0, bin_deg
     rel = xy - np.asarray(center)
     ang = np.degrees(np.arctan2(rel[:, 1], rel[:, 0]))
     dr = np.hypot(rel[:, 0], rel[:, 1]) - r
+    if arc is not None:
+        keep = np.abs((ang - arc[0] + 180.0) % 360.0 - 180.0) <= arc[1]
+        xy, ang, dr, u, v = xy[keep], ang[keep], dr[keep], u[keep], v[keep]
+        ink = np.zeros_like(ink)
+        ink[v, u] = True
     rows = []
     for a0 in np.arange(-180, 180, bin_deg):
         m = (ang >= a0) & (ang < a0 + bin_deg)
@@ -121,6 +138,42 @@ def analyze_circle(before, after, layout, K, center, r, h, corridor=8.0, bin_deg
     for q in ridge_check.project(pa, K, np.c_[pts, np.full(len(pts), h)]):
         cv2.circle(view, tuple(np.int32(q)), 2, (0, 230, 255), -1)
     return res, view
+
+
+CHECK_RADIUS = 60.0     # 四周檢查照片:相机中心離圓心 mm (朝正下方;算過 60 mm 時離罐壁 3.5 mm 的線,每張看得到 ±77°)
+CHECK_HALF = 50.0       # 每張只用朝向相機那側 ±50° (4 張 = 整圈,相鄰重疊 10°)
+
+
+def merge_checks(parts, center, r, bin_deg=5.0):
+    """四周檢查照片各自分析 (只用自己那側) -> 合併成一整圈。每個角度用方位最接近的那張。"""
+    best = {}
+    for res, az in parts:
+        if not res.get("ok"):
+            continue
+        for a, d, n in res["profile"]:
+            a = (a + 180.0) % 360.0 - 180.0
+            k = round(a, 1)
+            dist = abs((a - az + 180.0) % 360.0 - 180.0)
+            if k not in best or dist < best[k][0]:
+                best[k] = (dist, d, n)
+    rows = sorted([a, d, n] for a, (_, d, n) in best.items())
+    out = {"ok": False, "r_plan_mm": r, "views": [{"az": az, "ok": bool(res.get("ok")), "coverage": res.get("coverage"),
+                                                   "thr_red": res.get("thr_red"), "reason": res.get("reason")} for res, az in parts],
+           "prior_ink_pixels": int(sum(res.get("prior_ink_pixels") or 0 for res, _ in parts)),
+           "ink_pixels": int(sum(res.get("ink_pixels") or 0 for res, _ in parts))}
+    out["coverage"] = min(1.0, len(rows) / int(360 / bin_deg))
+    if len(rows) < 5:
+        out["reason"] = "四周檢查照片筆跡太少"
+        return out
+    R_ = np.array(rows, float)
+    dev = R_[:, 1]
+    pts = np.c_[center[0] + (r + dev) * np.cos(np.radians(R_[:, 0])), center[1] + (r + dev) * np.sin(np.radians(R_[:, 0]))]
+    cx, cy, rr = circle_rim.fit_circle(pts)
+    out.update(ok=True, mean_abs_dev_mm=float(np.mean(np.abs(dev))), p90_abs_dev_mm=float(np.percentile(np.abs(dev), 90)),
+               max_abs_dev_mm=float(np.max(np.abs(dev))), radial_bias_mm=float(np.mean(dev)),
+               ink_circle={"center_shift_mm": [float(cx - center[0]), float(cy - center[1])], "r_mm": float(rr)},
+               profile=[[round(a, 1), round(d, 2), int(n)] for a, d, n in rows])
+    return out
 
 
 def summarize_check(r):
@@ -171,6 +224,12 @@ def main():
     ap.add_argument("--touch-points", type=int, default=None,
                     help="傾斜時沿圓人工碰幾個點 (擬合高度 z0 + a cos + b sin,補筆尖側向誤差造成的一邊高一邊低);"
                          "預設 bottom 4、其他 1")
+    ap.add_argument("--pen-near-wall", action="store_true",
+                    help="底面:筆 (筆尖、錐面、筆桿) 不做離罐壁檢查,用 --bottom-offset 指定的距離畫 (夾爪、相機照樣檢查;"
+                         "最少 = 筆尖半徑 + 形狀回授)。一定會先空走一圈")
+    ap.add_argument("--check-views", type=int, choices=[0, 4], default=None,
+                    help="描繪前後在罐頭四周 (相機朝下、離圓心 60 mm) 各拍 4 張檢查筆跡。離罐壁很近時罐頭頂蓋會擋住正上方的相機。"
+                         "預設:--pen-near-wall 時 4,其他 0")
     ap.add_argument("--skip-air", action="store_true",
                     help="傾斜時不空走一圈:傾斜好之後直接下降找接觸 (碰撞仍由分身檢查;罐頭位置、TCP 確認過再用)")
     ap.add_argument("--air-lift", type=float, default=None,
@@ -408,10 +467,35 @@ def main():
                 try:
                     tp = tilt_plan.TiltPlan(cal["data"], tcp, tip, rim["center"], rim["r_outer"],
                                             max(h_draw, obj["h_max"]) + 3.0, args.tilt_deg, twin=twin, inward=args.tilt_in)
-                    if args.target == "bottom":
+                    if args.target == "bottom" and args.pen_near_wall:
+                        tp.pen_wall_ok = True
+                        # 筆尖 (半徑 nib_r) 不能進到罐壁裡。回授 (圓心、半徑、橢圓) 改的是「命令」路徑,
+                        # 目的是讓筆跡落在離罐壁 offset 的圓上 -> 實際筆尖離罐壁 ≈ offset,只留回授殘差 0.5 mm
+                        least = round(tp.nib_r, 1)        # 12-16 使用者確認:最近到筆尖半徑 (筆尖邊緣貼罐壁)
+                        auto_least = None
+                        try:
+                            tp.pen_wall_ok = False
+                            auto_least = tilt_plan.bottom_offset(tp, make_path, o_pen)
+                        except tilt_plan.PlanError:
+                            pass
+                        tp.pen_wall_ok = True
+                        if not args.bottom_offset:
+                            # 沒填離罐壁:從分身模型算的安全距離開始,空走後再當次往內調
+                            args.bottom_offset = float(auto_least) if auto_least is not None else 9.0
+                            print(f"  沒有指定離罐壁,先用分身模型的安全距離 {args.bottom_offset:g} mm;空走後可以輸入更近的距離")
+                        if args.bottom_offset < least:
+                            raise tilt_plan.PlanError(f"離罐壁 {args.bottom_offset:g} mm 太近:筆尖半徑 {tp.nib_r:g} mm"
+                                                      f",最少 {least:g} mm")
+                        offset = args.bottom_offset
+                        print(f"  !!! 筆靠近罐壁模式:離罐壁 {offset:g} mm (分身模型算的安全距離是 {auto_least} mm)。"
+                              "筆尖、錐面、筆桿不檢查會不會碰罐頭,夾爪、相機照樣檢查。空走時看筆有沒有碰到罐頭,碰到就 Ctrl+C")
+                        r_target = rim["r_outer"] + offset
+                        r_draw = r_target + dr_fb        # 回授全用:筆跡 (實際筆尖) 落在 r_target
+                    elif args.target == "bottom":
                         least = tilt_plan.bottom_offset(tp, make_path, o_pen)
                         if args.bottom_offset is not None and args.bottom_offset < least:
-                            raise tilt_plan.PlanError(f"離罐壁 {args.bottom_offset:g} mm 太近,最少要 {least:g} mm")
+                            raise tilt_plan.PlanError(f"離罐壁 {args.bottom_offset:g} mm 太近,最少要 {least:g} mm"
+                                                      "(確定筆比模型細、可以更靠近,網頁勾「底面:允許筆靠近罐壁」)")
                         offset = args.bottom_offset or least
                         r_target = rim["r_outer"] + offset
                         # 半徑回授只能往外推或往內推到「最少離罐壁」為止 (不能比分身檢查的最近距離更靠近罐壁)
@@ -493,6 +577,35 @@ def main():
                 print(f"  {what}完成:{len(points) - 1} 段,{sec:.0f} 秒 ({'連續' if sm else '逐點'})")
                 return len(points) - 1
 
+            # ---------- 四周檢查照片 (描繪前) ----------
+            n_chk = args.check_views if args.check_views is not None else (4 if args.target == "bottom" and args.pen_near_wall else 0)
+            chk_views = []
+            if n_chk:
+                c_ref = next((v for v in views_done if v["name"] == "c"), None)
+                tg = [(f"chk{k}", np.asarray(rim["center"], float) + CHECK_RADIUS * np.array([np.cos(np.radians(90.0 * k)),
+                                                                                              np.sin(np.radians(90.0 * k))]))
+                      for k in range(n_chk)]
+                cv_list, cinfo = scan3d.plan_views(obj_plan, hp, tcp, A, tcal, z_touch, args, (W, H), targets=tg)
+                for n_ in cinfo["notes"]:
+                    if "周圍視角半徑" not in n_:            # 指定了 targets,這條不適用
+                        print("  注意:", n_)
+                ask(f"\n描繪前在罐頭四周拍 {len(cv_list)} 張檢查照片 (相機朝正下方、高度和快速掃描一樣,只平移)。按 Enter ")
+                for v in cv_list:
+                    try:
+                        arm.move(*v["tcp"], ori=home[3:])
+                    except send.CommandIgnored as e:
+                        arm.stop_and_check("check_view_ignored")
+                        print(f"  {v['name']} 沒有走到 ({e}),略過")
+                        continue
+                    s_, _ = scan3d.capture(cam, info, 3)
+                    log.save_snapshot(v["name"], s_, info)
+                    az = 90.0 * int(v["name"][3:])
+                    chk_views.append({"name": v["name"], "tcp": v["tcp"], "az": az, "before": s_["color"]})
+                    print(f"  {v['name']} 拍好 (看方位 {az:.0f}° 那側)")
+                if c_ref is not None and c_ref.get("tcp"):
+                    arm.move(*c_ref["tcp"][:3], ori=home[3:])
+                log.event("check_views", n=len(chk_views), radius=CHECK_RADIUS)
+
             # ---------- 接觸 ----------
             x0, y0, zr0 = path_robot[0]
             z_floor = zr0 - (2.0 if args.target == "bottom" else 4.0)
@@ -515,12 +628,68 @@ def main():
                     log.event("air_walk_skipped")
                     ask("已傾斜在起點上方。按 Enter 下降找接觸 (不對就按 Ctrl+C) ")
                 else:
-                    arm.move(*air[0][:3], ori=air[0][3:])
-                    follow(air, "空走")
-                    end_up = tp.raised(air[-1])
-                    arm.move(*end_up[:3], ori=end_up[3:])
-                    arm.move(*up[:3], ori=up[3:])
-                    ask("空走時夾爪、相機、線材都沒有碰到東西,而且圓的位置正確?按 Enter 下降找接觸 (不對就按 Ctrl+C) ")
+                    near_wall = args.target == "bottom" and args.pen_near_wall
+                    while True:
+                        arm.move(*air[0][:3], ori=air[0][3:])
+                        follow(air, "空走")
+                        end_up = tp.raised(air[-1])
+                        arm.move(*end_up[:3], ori=end_up[3:])
+                        arm.move(*up[:3], ori=up[3:])
+                        if not near_wall:
+                            ask("空走時夾爪、相機、線材都沒有碰到東西,而且圓的位置正確?按 Enter 下降找接觸 (不對就按 Ctrl+C) ")
+                            break
+                        # 筆靠近罐壁模式:當次調整離罐壁距離 -> 重新規劃 + 分身檢查 -> 再空走一次
+                        new_off = None
+                        while new_off is None:
+                            s_ = ask(f"空走完成 (離罐壁 {offset:g} mm)。夾爪、相機、筆身都沒有碰到罐頭?\n"
+                                     f"  輸入新的離罐壁距離 (mm,最少 {least:g}) = 重新規劃、檢查後再空走一次;"
+                                     f"直接 Enter = 用 {offset:g} mm 下降找接觸 > ").strip()
+                            if not s_:
+                                break
+                            try:
+                                v_ = float(s_)
+                            except ValueError:
+                                print("  請輸入數字 (例如 6),或直接 Enter")
+                                continue
+                            if v_ < least:
+                                print(f"  {v_:g} mm 太近:最少 {least:g} mm (筆尖半徑)")
+                                continue
+                            if v_ > 30:
+                                print("  最多 30 mm")
+                                continue
+                            r_t2 = rim["r_outer"] + v_
+                            r_d2 = r_t2 + dr_fb
+                            tp.set_path(make_path(r_d2), o_pen, args.target)
+                            try:
+                                print("  重新做分身檢查 ...")
+                                pc2 = tp.verify(start=list(__import__("pen_pivot").read_pose(c)), air_lift=args.air_lift)
+                            except tilt_plan.PlanError as e:
+                                print(f"  {v_:g} mm 不通過 ({e}),維持 {offset:g} mm")
+                                tp.set_path(make_path(r_draw), o_pen, args.target)
+                                continue
+                            new_off = v_
+                        if new_off is None:
+                            break
+                        log.event("offset_changed", old=offset, new=new_off)
+                        print(f"  離罐壁改成 {new_off:g} mm (檢查通過,關節最小餘裕 {pc2['margin_deg']:.1f} 度),再空走一次")
+                        offset, r_target, r_draw, precheck = new_off, r_t2, r_d2, pc2
+                        path3 = make_path(r_draw)
+                        path_robot = np.array([p[:3] for p in tp.draw])
+                        oris = [p[3:] for p in tp.draw]
+                        x0, y0, zr0 = path_robot[0]
+                        z_floor = zr0 - 2.0
+                        plan.update(r_draw=r_draw, r_target=r_target, bottom_offset=offset, precheck=precheck,
+                                    path_paper_xyh=path3.tolist(), path_robot=path_robot.tolist(), oris=oris,
+                                    radius_feedback_mm=r_draw - r_target)
+                        log.save_json("plan", plan)
+                        log.save_csv("path_robot_mm", ["x", "y", "z_est"], path_robot.tolist())
+                        view = draw_plan(img_src, pose_src, K, dict(rim), path3, r_draw)
+                        log.save_image("plan.jpg", view)
+                        above, up = tp.entry()
+                        air = [[p[0], p[1], p[2] + lift] + p[3:] for p in tp.draw]
+                        arm.move(*above[:3], ori=list(home[3:]))
+                        arm.move(*up[:3], ori=up[3:])
+                        arm.ori = list(up[3:])
                 z_hi = up[2]
                 allow = lambda x, y, z: tp.allowed([x, y, z] + list(arm.ori))
             else:
@@ -713,6 +882,15 @@ def main():
                     check_pairs.append((c_view["color"], s_c["color"], "c"))
                 except send.CommandIgnored as e:
                     print("  回正上方拍照沒有完成:", e)
+            for v in chk_views:
+                try:
+                    arm.move(*v["tcp"], ori=home[3:])
+                    s_, _ = scan3d.capture(cam, info, 3)
+                    log.save_snapshot(v["name"] + "_after", s_, info)
+                    v["after"] = s_["color"]
+                except send.CommandIgnored as e:
+                    arm.stop_and_check("check_view_ignored")
+                    print(f"  {v['name']} 描繪後沒有走到 ({e}),略過")
             arm.move(*home[:3], ori=home[3:])
             time.sleep(1.0)
             s_after, _ = scan3d.capture(cam, info, 5)
@@ -731,6 +909,26 @@ def main():
                 if best is None and r_.get("ok"):
                     best = r_
             best = best or r_
+            if any("after" in v for v in chk_views):
+                parts = []
+                for v in chk_views:
+                    if "after" not in v:
+                        continue
+                    r_, v_ = analyze_circle(v["before"], v["after"], layout, K, rim["center"], r_target, h_path + dz,
+                                            corridor=8.0, r_min=rim["r_outer"] + 0.3, arc=(v["az"], CHECK_HALF))
+                    parts.append((r_, v["az"]))
+                    pose_a = scan3d.tag_pose(v["after"], layout, K)
+                    if pose_a is not None:
+                        log.save_image(f"circle_check_{v['name']}.jpg",
+                                       ridge_check.crop_around(v_, ridge_check.project(pose_a, K, path3)))
+                    print(f"  {v['name']} (方位 {v['az']:.0f}° ±{CHECK_HALF:g}°):"
+                          + (f"涵蓋 {r_['coverage'] * 100:.0f}%" if r_.get("ok") else f"無法量測 ({r_.get('reason')})"))
+                mg = merge_checks(parts, rim["center"], r_target)
+                mg["view"] = "四周檢查"
+                log.save_json("circle_check_views", mg)
+                print("  四周檢查照片合併:" + summarize_check(mg).replace("筆跡分析:", ""))
+                if mg.get("ok") and mg["coverage"] >= (best.get("coverage") or 0):
+                    best = mg
             log.save_json("circle_check", best)
             print("\n" + summarize_check(best))
             # 記錄這次的筆跡偏差 (回授開關只管「用不用」,記錄一直做);傾斜的另外記 (kind circle_bottom + 條件)
@@ -740,6 +938,10 @@ def main():
                 print(f"  !!! 描繪前照片的走廊裡已經有紅色筆跡 ({best['prior_ink_pixels']} 像素,上一次畫的線?)。"
                       "新線壓在舊線上的地方量不到,上面的涵蓋率、偏差都不可靠,這次不記錄回授、不記錄接觸高度。"
                       "下次請換一張紙 / 擦掉舊線,或把罐頭移到紙上別的位置")
+                best = dict(best, ok=False)
+            if args.target == "bottom" and args.pen_near_wall and best.get("ok"):
+                # 12-16 08:51:離罐壁 3.5 mm,罐頭擋住相機一半 (涵蓋 53%),筆尖也可能被罐壁擋住 -> 偏差不是手臂誤差
+                print("  筆靠近罐壁模式:筆尖可能被罐壁擋住、線也可能被罐頭遮住,這次不記錄回授 (回授用離罐壁 9 mm 學到的)")
                 best = dict(best, ok=False)
             if best.get("ok") and cov >= 0.5:               # 圓心:要涵蓋半圈以上,圓弧太短時圓心和半徑分不開
                 sh = best["ink_circle"]["center_shift_mm"]
