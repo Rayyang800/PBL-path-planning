@@ -471,7 +471,9 @@ def main():
                         tp.pen_wall_ok = True
                         # 筆尖 (半徑 nib_r) 不能進到罐壁裡。回授 (圓心、半徑、橢圓) 改的是「命令」路徑,
                         # 目的是讓筆跡落在離罐壁 offset 的圓上 -> 實際筆尖離罐壁 ≈ offset,只留回授殘差 0.5 mm
-                        least = round(tp.nib_r, 1)        # 12-16 使用者確認:最近到筆尖半徑 (筆尖邊緣貼罐壁)
+                        # 12-16:3.5 mm (筆尖半徑) 實測線中心在 4.6 mm,整圈往外 1.1 mm -> 使用者要再靠近,下限放到 2.0
+                        # (比筆尖半徑小 = 命令上筆尖會壓向罐壁;罐頭可能被推動,畫完看四周檢查照片)
+                        least = 2.0
                         auto_least = None
                         try:
                             tp.pen_wall_ok = False
@@ -484,8 +486,7 @@ def main():
                             args.bottom_offset = float(auto_least) if auto_least is not None else 9.0
                             print(f"  沒有指定離罐壁,先用分身模型的安全距離 {args.bottom_offset:g} mm;空走後可以輸入更近的距離")
                         if args.bottom_offset < least:
-                            raise tilt_plan.PlanError(f"離罐壁 {args.bottom_offset:g} mm 太近:筆尖半徑 {tp.nib_r:g} mm"
-                                                      f",最少 {least:g} mm")
+                            raise tilt_plan.PlanError(f"離罐壁 {args.bottom_offset:g} mm 太近,最少 {least:g} mm")
                         offset = args.bottom_offset
                         print(f"  !!! 筆靠近罐壁模式:離罐壁 {offset:g} mm (分身模型算的安全距離是 {auto_least} mm)。"
                               "筆尖、錐面、筆桿不檢查會不會碰罐頭,夾爪、相機照樣檢查。空走時看筆有沒有碰到罐頭,碰到就 Ctrl+C")
@@ -652,7 +653,7 @@ def main():
                                 print("  請輸入數字 (例如 6),或直接 Enter")
                                 continue
                             if v_ < least:
-                                print(f"  {v_:g} mm 太近:最少 {least:g} mm (筆尖半徑)")
+                                print(f"  {v_:g} mm 太近:最少 {least:g} mm (下限)")
                                 continue
                             if v_ > 30:
                                 print("  最多 30 mm")
