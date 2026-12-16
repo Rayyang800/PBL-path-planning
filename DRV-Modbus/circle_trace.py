@@ -291,6 +291,10 @@ def main():
                         st_ = CalibrationStore().load_latest("pen_tip_tilt")
                         if abs(float(st_["data"]["pen_len"]) - float(tip["p"][2])) <= 1.0:
                             tip = dict(tip, p=np.r_[st_["data"]["p_xy"], tip["p"][2]], xy_source=st_.get("source_run"))
+                            if st_["data"].get("method") == "pivot_pin":
+                                # 12-16:筆長也是 TCP 量的 (留一法變動 < 0.5 mm),不是尺量 ±2 -> 淨空餘裕跟著縮小
+                                tip = dict(tip, z_unc=0.5, z_source="筆尖 TCP 校正")
+                                print("  筆長用筆尖 TCP 校正的值,不確定度 ±0.5 mm")
                             how = {"spin": "法蘭旋轉畫點量的", "dial": "千分表傾斜量的", "dial+ink": "千分表 + 筆跡修正的", "pivot_pin": "筆尖 TCP 校正 (碰尖點) 量的"}.get(st_["data"].get("method"), "之前 4 點反推的")
                             print(f"  筆尖側向位置用{how} {np.round(st_['data']['p_xy'], 1).tolist()} mm "
                                   f"({os.path.basename(str(st_.get('source_run')))});這次只碰起點一點")

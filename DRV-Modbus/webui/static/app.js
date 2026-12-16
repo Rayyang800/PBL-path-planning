@@ -267,7 +267,7 @@ const FIELDS = [
   ["circle.smooth", "連續運動 (控制器要先裝 loader;不能用時自動改逐點)", "checkbox"],
   ["circle.smooth_speed", "連續運動速度 % (先用 5,確認實際速度再調)", "number"],
   ["circle.tilt_deg", "頂面:筆往外傾斜 (度,0 = 垂直,最多 20)", "number"],
-  ["circle.bottom_tilt", "底面:筆往外傾斜 (度,10~20)", "number"],
+  ["circle.bottom_tilt", "底面:筆往外傾斜 (度,10~25;越大越貼近罐壁)", "number"],
   ["circle.bottom_offset", "底面:離罐壁 (mm,0 = 自動算最小值)", "number"],
   ["circle.bottom_press", "底面:下筆多壓 (mm,預設 0;壓太多會把筆頭壓扁)", "number"],
   ["circle.retouch", "底面:重新校正筆尖 (沿圓碰 4 點;換筆、重新夾筆後勾一次)", "checkbox"],

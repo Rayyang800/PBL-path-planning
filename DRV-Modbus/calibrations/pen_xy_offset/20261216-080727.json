@@ -1,0 +1,30 @@
+{
+  "schema": 2,
+  "name": "pen_xy_offset",
+  "created": "2026-12-16T08:07:27+08:00",
+  "source_run": "C:\\Users\\ray20\\Desktop\\Delta_Arm\\DRV-Modbus\\runs\\20261216-080217_circle_trace",
+  "supersedes": "20261216-075522.json",
+  "notes": "筆跡回饋分析自動記錄",
+  "data": {
+    "n": [
+      [
+        1.0,
+        0.0
+      ],
+      [
+        0.0,
+        1.0
+      ]
+    ],
+    "b": [
+      -0.23130159064157851,
+      1.0318661416808084
+    ],
+    "kind": "circle_bottom",
+    "target": "bottom",
+    "tilt_deg": 20.0,
+    "pen_len": 279.4,
+    "tip_xy": "-46.6,55.4",
+    "coverage": 1.0
+  }
+}
