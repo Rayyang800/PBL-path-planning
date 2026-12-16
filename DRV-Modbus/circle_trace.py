@@ -230,6 +230,8 @@ def main():
     ap.add_argument("--check-views", type=int, choices=[0, 4], default=None,
                     help="描繪前後在罐頭四周 (相機朝下、離圓心 60 mm) 各拍 4 張檢查筆跡。離罐壁很近時罐頭頂蓋會擋住正上方的相機。"
                          "預設:--pen-near-wall 時 4,其他 0")
+    ap.add_argument("--overlap-deg", type=float, default=None,
+                    help="圓頭尾重疊幾度 (預設:頂面 8、底面 0)。12-16 底面重疊 10° 那段畫兩次,入刀 / 退刀處看起來有兩條線")
     ap.add_argument("--skip-air", action="store_true",
                     help="傾斜時不空走一圈:傾斜好之後直接下降找接觸 (碰撞仍由分身檢查;罐頭位置、TCP 確認過再用)")
     ap.add_argument("--air-lift", type=float, default=None,
@@ -458,8 +460,11 @@ def main():
             if not tilted:
                 r_draw = r_target + dr_fb
 
+            overlap = args.overlap_deg if args.overlap_deg is not None else (0.0 if args.target == "bottom" else 8.0)
+
             def make_path(r):
                 return circle_rim.circle_path(rim["center"], r, h_path, args.step_mm, start_deg, ccw=not args.cw,
+                                              overlap_deg=overlap,
                                               shape=sh_fb if np.any(np.asarray(sh_fb) != 0) else None)
 
             offset, precheck = None, None
@@ -851,6 +856,12 @@ def main():
             else:
                 path_draw[:, 2] = np.maximum(path_robot[:, 2] + dz - args.press, path_robot[:, 2] - (zr0 - z_floor))
             draw6 = [list(map(float, p)) + list(o) for p, o in zip(path_draw, oris)]
+            lift_in = None
+            if tilted and args.target == "bottom" and not redescend:
+                # 12-16:碰到紙之後筆尖停在起點等 (檢查、上傳連續運動) -> 起點一團墨。先垂直抬 1.5 mm,描繪第一段再垂直下去
+                d0 = draw6[0]
+                lift_in = [d0[0], d0[1], d0[2] + 1.5] + list(d0[3:])
+                arm.move(*lift_in[:3], ori=lift_in[3:])
             if tilted:
                 try:
                     tp.verify(draw6, air_lift=args.air_lift)    # 微調 + 接觸高度之後再檢查一次
@@ -864,7 +875,7 @@ def main():
                 arm.move(*d0[:3], ori=d0[3:])
             # ---------- 描繪 ----------
             t0 = time.monotonic()
-            done = follow(draw6, "描繪")
+            done = follow(([lift_in] if lift_in else []) + draw6, "描繪") - (1 if lift_in else 0)
             log.event("trace_done", points=done, of=len(path_draw) - 1, seconds=round(time.monotonic() - t0, 1))
             if tilted:
                 refresh(c)
